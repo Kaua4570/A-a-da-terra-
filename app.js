@@ -74,6 +74,51 @@ function fmtDateTime(iso) {
   return d.toLocaleDateString('pt-BR') + ' ' + d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
 }
 
+/* ==================== TAMANHOS POR PRODUTO (Copos Prontos) ====================
+   Cada produto pode ter uma lista `tamanhos: [{label, preco}, ...]`. Produtos
+   antigos (criados antes desse recurso) não têm essa lista — nesse caso
+   fabricamos uma lista de 1 item só, usando os campos legados `tamanho`/`preco`,
+   pra tudo continuar funcionando sem precisar editar nada no banco. */
+function getTamanhosProduto(p) {
+  if (Array.isArray(p.tamanhos) && p.tamanhos.length) return p.tamanhos;
+  return [{ label: p.tamanho || 'Único', preco: p.preco || 0 }];
+}
+
+/* ==================== ADICIONAIS: GRÁTIS x PREMIUM ====================
+   Categoria "gratis": até 2 escolhas por copo saem de graça (a partir da 3ª,
+   cobra o preço normal do adicional). Categoria "premium": sempre cobra.
+   Se o item já tem `categoriaAdicional` definido (novo campo, escolhido no
+   cadastro do Estoque), usamos ele. Senão, tentamos adivinhar pelo nome —
+   assim os adicionais já cadastrados com esses nomes continuam funcionando
+   sem precisar reeditar cada um no Firestore. Por segurança, o que não bate
+   com nenhuma lista cai em "premium" (sempre cobrado). */
+const ADICIONAIS_GRATIS_PADRAO = ['leite ninho', 'leite em pó', 'leite em po', 'leite condensado', 'amendoim', 'paçoca', 'pacoca', 'confete', 'granulado', 'gotas de chocolate', 'chocolate em gotas', 'banana'];
+const ADICIONAIS_PREMIUM_PADRAO = ['morango', 'nutella', 'ovomaltine', 'creme de ninho', 'm&m', 'mms', 'm&ms', 'uva'];
+
+function categoriaAdicional(item) {
+  if (!item) return 'premium';
+  if (item.categoriaAdicional === 'gratis' || item.categoriaAdicional === 'premium') return item.categoriaAdicional;
+  const n = (item.nome || '').toLowerCase();
+  if (ADICIONAIS_GRATIS_PADRAO.some(k => n.includes(k))) return 'gratis';
+  if (ADICIONAIS_PREMIUM_PADRAO.some(k => n.includes(k))) return 'premium';
+  return 'premium';
+}
+
+// Aplica a regra "até 2 grátis" (só dentro da categoria grátis) sobre uma lista
+// de toques (ids do estoque, na ordem em que foram clicados) e devolve o total
+// a cobrar + quantos "slots grátis" já foram usados.
+function calcAdicionaisTotal(tapsArray, estoqueList) {
+  let freeUsed = 0, total = 0;
+  tapsArray.forEach(id => {
+    const item = estoqueList.find(x => x.id === id);
+    if (!item) return;
+    const cat = categoriaAdicional(item);
+    if (cat === 'gratis' && freeUsed < 2) { freeUsed++; }
+    else { total += (item.precoAdicional || 0); }
+  });
+  return { total, freeUsed };
+}
+
 /* ==================== MÓDULO: AUTENTICAÇÃO POR PIN ==================== */
 const Auth = (() => {
   let currentUser = null; // { nome, pin, role }
@@ -371,9 +416,9 @@ const ProdutosAvulsos = (() => {
    página do cliente (QR code): chave Pix e preços dos tamanhos do "Criar copo". */
 const ConfigGeral = (() => {
   let cache = { chavePix: '', tamanhos: [
-    { key: '300ml', label: '300ml', preco: 15 },
-    { key: '500ml', label: '500ml', preco: 20 },
-    { key: '700ml', label: '700ml', preco: 25 }
+    { key: '330ml', label: '330ml', preco: 15.90 },
+    { key: '550ml', label: '550ml', preco: 19.20 },
+    { key: '770ml', label: '770ml', preco: 26.90 }
   ], lojaLocalizacao: null, faixasEntrega: [], taxaMinima: 0, telefoneLoja: '' };
   const listeners = [];
 
@@ -553,6 +598,7 @@ const Entrada = (() => {
   const EMOJI_OPTIONS = ['🍫','🍓','🍇','🍌','🍍','🥝','🥥','🍒','🍑','🍋','🍊','🍉','🥜','🌰','🍪','🍬','🍭','🧁','🍦','🥛','🍼','🥤','🧃','🍯'];
   let selectedEmojis = [];
   let selectedTipo = 'Produto pronto';
+  let selectedCategoriaAdicional = 'gratis';
 
   function renderEmojiPicker() {
     const container = document.getElementById('ent-emoji-picker');
@@ -578,6 +624,9 @@ const Entrada = (() => {
     document.getElementById('ent-unidade').value = 'L';
     document.getElementById('ent-is-adicional').checked = false;
     document.getElementById('ent-adicional-fields').style.display = 'none';
+    document.getElementById('ent-adicional-categoria-row').style.display = 'none';
+    selectedCategoriaAdicional = 'gratis';
+    document.querySelectorAll('#ent-adicional-categoria-row .chip').forEach(c => c.classList.toggle('active', c.dataset.catAdicional === 'gratis'));
     selectedEmojis = [];
     renderEmojiPicker();
     selectedTipo = 'Produto pronto';
@@ -605,6 +654,7 @@ const Entrada = (() => {
       nome, marca, valor, unidade, quantidade: qtd, tipo, fornecedor,
       estoqueMax: qtd * 2, estoqueIdeal: qtd,
       isAdicional, precoAdicional: isAdicional ? precoAdicional : 0, porcaoQtd: isAdicional ? porcaoQtd : 0,
+      categoriaAdicional: isAdicional ? selectedCategoriaAdicional : null,
       emojis: [...selectedEmojis]
     });
     clearForm();
@@ -619,10 +669,11 @@ const Entrada = (() => {
     list.forEach(item => {
       const row = document.createElement('div');
       row.className = 'list-item';
+      const catBadge = item.isAdicional ? (categoriaAdicional(item) === 'gratis' ? ' · 🎁 Grátis (até 2)' : ' · 💎 Premium') : '';
       row.innerHTML = `
         <div>
           <div class="li-main">${(item.emojis && item.emojis.length) ? item.emojis.join('') + ' ' : ''}${item.nome} ${item.marca ? '· ' + item.marca : ''}</div>
-          <div class="li-sub">${brl(item.valor)} · ${item.quantidade}${item.unidade} · ${item.fornecedor || 'sem fornecedor'}</div>
+          <div class="li-sub">${brl(item.valor)} · ${item.quantidade}${item.unidade} · ${item.fornecedor || 'sem fornecedor'}${catBadge}</div>
           <div class="li-sub">${fmtDateTime(item.criadoEm)}</div>
         </div>
         <div class="li-actions">
@@ -645,6 +696,13 @@ const Entrada = (() => {
     const patch = {};
     if (novoValor !== null) patch.valor = parseFloat(novoValor) || item.valor;
     if (novaQtd !== null) patch.quantidade = parseFloat(novaQtd) || item.quantidade;
+    if (item.isAdicional) {
+      const catAtual = categoriaAdicional(item);
+      const novaCat = prompt('Categoria do adicional — digite "gratis" (até 2 por copo) ou "premium" (sempre cobra):', catAtual);
+      if (novaCat !== null && (novaCat.trim().toLowerCase() === 'gratis' || novaCat.trim().toLowerCase() === 'premium')) {
+        patch.categoriaAdicional = novaCat.trim().toLowerCase();
+      }
+    }
     DB.updateEstoqueItem(id, patch);
     toast('Item atualizado.');
   }
@@ -654,6 +712,13 @@ const Entrada = (() => {
     document.getElementById('ent-search').addEventListener('input', e => render(e.target.value));
     document.getElementById('ent-is-adicional').addEventListener('change', e => {
       document.getElementById('ent-adicional-fields').style.display = e.target.checked ? 'flex' : 'none';
+      document.getElementById('ent-adicional-categoria-row').style.display = e.target.checked ? 'flex' : 'none';
+    });
+    document.getElementById('ent-adicional-categoria-row').addEventListener('click', e => {
+      const btn = e.target.closest('.chip'); if (!btn) return;
+      document.querySelectorAll('#ent-adicional-categoria-row .chip').forEach(c => c.classList.remove('active'));
+      btn.classList.add('active');
+      selectedCategoriaAdicional = btn.dataset.catAdicional;
     });
     document.getElementById('ent-tipo-buttons').addEventListener('click', e => {
       const btn = e.target.closest('.tipo-chip'); if (!btn) return;
@@ -670,6 +735,32 @@ const Entrada = (() => {
 /* ==================== MÓDULO 2: CRIAÇÃO DE PRODUTOS ==================== */
 const Criacao = (() => {
   let recipe = [];
+  let tamanhosNovos = [];
+
+  function addTamanho() {
+    const nomeInput = document.getElementById('cri-tam-nome');
+    const precoInput = document.getElementById('cri-tam-preco');
+    const label = nomeInput.value.trim();
+    const preco = parseFloat(precoInput.value);
+    if (!label || !preco || preco <= 0) { toast('Informe o nome do tamanho e o preço.'); return; }
+    tamanhosNovos.push({ label, preco });
+    nomeInput.value = ''; precoInput.value = '';
+    renderTamanhosList();
+    updateCostSummary();
+  }
+
+  function renderTamanhosList() {
+    const container = document.getElementById('cri-tamanhos-list');
+    container.innerHTML = tamanhosNovos.map((t, idx) => `
+      <div class="recipe-row">
+        <span>${t.label} — ${brl(t.preco)}</span>
+        <button data-idx="${idx}">✕</button>
+      </div>`).join('') || '<div class="empty-note">Adicione ao menos um tamanho.</div>';
+    container.querySelectorAll('button[data-idx]').forEach(b => b.addEventListener('click', () => {
+      tamanhosNovos.splice(parseInt(b.dataset.idx), 1);
+      renderTamanhosList(); updateCostSummary();
+    }));
+  }
 
   function refreshIngredientOptions() {
     const sel = document.getElementById('cri-ingrediente');
@@ -708,7 +799,7 @@ const Criacao = (() => {
 
   function updateCostSummary() {
     const custo = recipe.reduce((sum, r) => sum + (r.qtd * r.custoUnit), 0);
-    const preco = parseFloat(document.getElementById('cri-preco').value) || 0;
+    const preco = tamanhosNovos.length ? tamanhosNovos[0].preco : 0;
     const lucro = preco - custo;
     const margem = preco > 0 ? (lucro / preco) * 100 : 0;
     document.getElementById('cri-custo').textContent = brl(custo);
@@ -718,22 +809,27 @@ const Criacao = (() => {
 
   function clearForm() {
     document.getElementById('cri-nome').value = '';
-    document.getElementById('cri-preco').value = '';
-    document.getElementById('cri-tamanho').value = '300ml';
+    document.getElementById('cri-tam-nome').value = '';
+    document.getElementById('cri-tam-preco').value = '';
+    tamanhosNovos = [];
+    renderTamanhosList();
     recipe = [];
     renderRecipe();
   }
 
   function finalize() {
     const nome = document.getElementById('cri-nome').value.trim();
-    const preco = parseFloat(document.getElementById('cri-preco').value) || 0;
-    const tamanho = document.getElementById('cri-tamanho').value;
-    if (!nome || preco <= 0) { toast('Informe nome e preço de venda.'); return; }
+    if (!nome) { toast('Informe o nome do produto.'); return; }
+    if (!tamanhosNovos.length) { toast('Adicione ao menos um tamanho e preço de venda.'); return; }
     if (!recipe.length) { toast('Adicione ao menos um ingrediente.'); return; }
     const custo = recipe.reduce((sum, r) => sum + (r.qtd * r.custoUnit), 0);
+    const preco = tamanhosNovos[0].preco;
     const lucro = preco - custo;
     const margem = preco > 0 ? (lucro / preco) * 100 : 0;
-    DB.addProduto({ nome, preco, tamanho, receita: recipe, custo, lucro, margem, categoria: 'produto' });
+    DB.addProduto({
+      nome, preco, tamanho: tamanhosNovos[0].label, tamanhos: tamanhosNovos.slice(),
+      receita: recipe, custo, lucro, margem, categoria: 'produto'
+    });
     clearForm();
     toast('Produto criado e disponível no PDV ✅');
   }
@@ -763,7 +859,7 @@ const Criacao = (() => {
 
   function init() {
     document.getElementById('cri-ing-add').addEventListener('click', addIngredient);
-    document.getElementById('cri-preco').addEventListener('input', updateCostSummary);
+    document.getElementById('cri-tam-add').addEventListener('click', addTamanho);
     document.getElementById('cri-del').addEventListener('click', clearForm);
     document.getElementById('cri-add').addEventListener('click', finalize);
     document.getElementById('rev-add').addEventListener('click', addRevenda);
@@ -776,6 +872,7 @@ const Criacao = (() => {
       document.getElementById('cri-modo-revenda').style.display = (modo === 'revenda') ? 'block' : 'none';
       if (modo === 'revenda') refreshRevendaEstoqueOptions();
     });
+    renderTamanhosList();
     renderRecipe();
   }
 
@@ -799,6 +896,9 @@ const PDV = (() => {
   let builderSize = null;
   let builderTaps = []; // array de estoqueId, na ordem em que foram tocados
 
+  // tamanho selecionado por produto pronto (id do produto -> índice do tamanho)
+  let selectedSizeIdx = {};
+
   function getSizes() { return ConfigGeral.cache.tamanhos; }
   function saveSizes(sizes) { ConfigGeral.save({ tamanhos: sizes }); }
 
@@ -821,11 +921,39 @@ const PDV = (() => {
       const items = DB.getProdutos();
       if (!items.length) { grid.innerHTML = '<div class="empty-note">Nenhum copo preparado ainda. Crie em "Criação de produto".</div>'; return; }
       items.forEach(p => {
-        const inOrder = order.find(o => o.refId === p.id && o.tipo === 'preparado');
-        const btn = document.createElement('button');
-        btn.className = 'pdv-prod-btn';
-        btn.innerHTML = `<img class="photo-thumb" src="${p.foto || 'copo-acai-3d.png'}"><span>${p.nome}</span><span>${brl(p.preco)}</span>${inOrder ? `<span class="qty-badge">x${inOrder.qtd}</span>` : ''}`;
-        btn.addEventListener('click', () => { pulseBtn(btn); addPreparado(p); });
+        const tamanhos = getTamanhosProduto(p);
+        const multi = tamanhos.length > 1;
+        const idx = selectedSizeIdx[p.id] || 0;
+        const sizeAtual = tamanhos[idx] || tamanhos[0];
+        const refIdAtual = p.id + '::' + idx;
+        const inOrder = order.find(o => o.refId === refIdAtual && o.tipo === 'preparado');
+
+        const btn = document.createElement('div');
+        btn.className = 'pdv-prod-btn pdv-prod-sized';
+        btn.innerHTML = `
+          <img class="photo-thumb" src="${p.foto || 'copo-acai-3d.png'}">
+          <span>${p.nome}</span>
+          ${multi ? `<div class="size-pill-row-sm" data-prod="${p.id}">
+            ${tamanhos.map((t, i) => `<button type="button" class="size-pill-sm ${i === idx ? 'active' : ''}" data-size-idx="${i}">${t.label}</button>`).join('')}
+          </div>` : ''}
+          <span class="preco-dinamico">${brl(sizeAtual.preco)}</span>
+          ${inOrder ? `<span class="qty-badge">x${inOrder.qtd}</span>` : ''}
+          <button type="button" class="btn-add-sized" data-add-prod="${p.id}">Adicionar</button>`;
+
+        if (multi) {
+          btn.querySelectorAll('[data-size-idx]').forEach(pill => {
+            pill.addEventListener('click', (e) => {
+              e.stopPropagation();
+              selectedSizeIdx[p.id] = parseInt(pill.dataset.sizeIdx);
+              renderProductGrid();
+            });
+          });
+        }
+        btn.querySelector('[data-add-prod]').addEventListener('click', (e) => {
+          e.stopPropagation();
+          pulseBtn(btn);
+          addPreparado(p, selectedSizeIdx[p.id] || 0);
+        });
         grid.appendChild(btn);
       });
       return;
@@ -897,13 +1025,21 @@ const PDV = (() => {
     const adicionais = DB.getEstoque().filter(i => i.isAdicional);
     grid.innerHTML = '';
     if (!adicionais.length) { grid.innerHTML = '<div class="empty-note">Cadastre adicionais no Estoque (marque "É um adicional").</div>'; return; }
+    const { freeUsed } = calcAdicionaisTotal(builderTaps, DB.getEstoque());
+    const resumo = document.getElementById('pdv-adicionais-resumo');
+    if (resumo) resumo.textContent = `🎁 Adicionais grátis usados: ${Math.min(freeUsed, 2)}/2`;
     adicionais.forEach(a => {
       const count = builderTaps.filter(id => id === a.id).length;
       const emojis = (a.emojis && a.emojis.length) ? a.emojis.join('') + ' ' : '';
       const icone3d = icone3DPara(a.nome);
+      const cat = categoriaAdicional(a);
+      const tagGratis = cat === 'gratis'
+        ? `<span class="tag-gratis">🎁 até 2 grátis</span>`
+        : `<span class="tag-premium">💎 premium</span>`;
+      const precoLabel = cat === 'gratis' ? `Grátis · +${brl(a.precoAdicional)} depois` : `+${brl(a.precoAdicional)}`;
       const btn = document.createElement('button');
       btn.className = 'pdv-prod-btn pdv-adicional-btn' + (count > 0 ? ' selected' : '');
-      btn.innerHTML = `${icone3d ? `<img class="icon-3d-adicional" src="${icone3d}">` : ''}<span>${icone3d ? '' : emojis}${a.nome}</span><span>${brl(a.precoAdicional)}</span>${count > 0 ? `<span class="qty-badge">x${count}</span>` : ''}`;
+      btn.innerHTML = `${tagGratis}${icone3d ? `<img class="icon-3d-adicional" src="${icone3d}">` : ''}<span>${icone3d ? '' : emojis}${a.nome}</span><span>${precoLabel}</span>${count > 0 ? `<span class="qty-badge">x${count}</span>` : ''}`;
       btn.addEventListener('click', () => { pulseBtn(btn); builderTaps.push(a.id); renderAdicionaisGrid(); renderBuilderTotal(); });
       grid.appendChild(btn);
     });
@@ -912,10 +1048,7 @@ const PDV = (() => {
   function renderBuilderTotal() {
     const sizes = getSizes();
     const base = builderSize ? (sizes.find(s => s.key === builderSize)?.preco || 0) : 0;
-    const adicionaisTotal = builderTaps.reduce((sum, id) => {
-      const item = DB.getEstoque().find(i => i.id === id);
-      return sum + (item ? item.precoAdicional : 0);
-    }, 0);
+    const { total: adicionaisTotal } = calcAdicionaisTotal(builderTaps, DB.getEstoque());
     document.getElementById('pdv-builder-total').textContent = brl(base + adicionaisTotal);
   }
 
@@ -924,10 +1057,7 @@ const PDV = (() => {
     const sizes = getSizes();
     const sizeDef = sizes.find(s => s.key === builderSize);
     const nomesAdicionais = builderTaps.map(id => (DB.getEstoque().find(i => i.id === id) || {}).nome).filter(Boolean);
-    const adicionaisTotal = builderTaps.reduce((sum, id) => {
-      const item = DB.getEstoque().find(i => i.id === id);
-      return sum + (item ? item.precoAdicional : 0);
-    }, 0);
+    const { total: adicionaisTotal } = calcAdicionaisTotal(builderTaps, DB.getEstoque());
     const custo = builderTaps.reduce((sum, id) => {
       const item = DB.getEstoque().find(i => i.id === id);
       if (!item) return sum;
@@ -956,15 +1086,21 @@ const PDV = (() => {
   /* ---------- Adicionar itens simples ao pedido ---------- */
   let lastAddedIndex = -1;
 
-  function addPreparado(p) {
-    const existing = order.find(o => o.refId === p.id && o.tipo === 'preparado');
+  function addPreparado(p, sizeIdx) {
+    sizeIdx = sizeIdx || 0;
+    const tamanhos = getTamanhosProduto(p);
+    const size = tamanhos[sizeIdx] || tamanhos[0];
+    const multi = tamanhos.length > 1;
+    const refId = p.id + '::' + sizeIdx;
+    const nomeFormatado = multi ? `${p.nome} (${size.label})` : p.nome;
+    const existing = order.find(o => o.refId === refId && o.tipo === 'preparado');
     if (existing) {
       existing.qtd++; selectedOrderIndex = order.indexOf(existing);
       syncObsBox();
     } else {
       const obsPrevia = document.getElementById('pdv-obs').value.trim();
       order.push({
-        refId: p.id, tipo: 'preparado', nome: p.nome, preco: p.preco, qtd: 1, obs: obsPrevia, custo: p.custo || 0,
+        refId, tipo: 'preparado', nome: nomeFormatado, preco: size.preco, qtd: 1, obs: obsPrevia, custo: p.custo || 0,
         composicao: (p.receita || []).map(r => ({ estoqueId: r.estoqueId, porcaoQtd: r.qtd }))
       });
       selectedOrderIndex = order.length - 1;
@@ -1381,7 +1517,7 @@ const Estoque = (() => {
 
 /* ==================== MÓDULO 5: FINANCEIRO ==================== */
 const Financeiro = (() => {
-  let selectedSize = '300ml';
+  let selectedSize = '330ml';
   let selectedMonthIdx = -1;
 
   function vendasEntre(inicio, fim) {
@@ -1464,8 +1600,14 @@ const Financeiro = (() => {
     const container = document.getElementById('fin-size-summary');
     let qtd = 0, fat = 0, lucro = 0;
     vendas.forEach(v => v.itens.forEach(item => {
-      const produto = DB.getProdutos().find(p => p.id === item.refId);
-      if (produto && produto.tamanho === selectedSize) {
+      if (item.tipo !== 'preparado') return;
+      const [prodId, sizeIdxStr] = String(item.refId).split('::');
+      const produto = DB.getProdutos().find(p => p.id === prodId);
+      if (!produto) return;
+      const tamanhos = getTamanhosProduto(produto);
+      const idx = parseInt(sizeIdxStr) || 0;
+      const label = (tamanhos[idx] || tamanhos[0]).label;
+      if (label === selectedSize) {
         qtd += item.qtd; fat += item.preco * item.qtd; lucro += (item.preco - (item.custo||0)) * item.qtd;
       }
     }));
@@ -2104,12 +2246,14 @@ const Config = (() => {
     container.innerHTML = '';
     if (!produtos.length) { container.innerHTML = '<div class="empty-note">Nenhum copo preparado criado ainda.</div>'; return; }
     produtos.forEach(p => {
+      const tamanhos = getTamanhosProduto(p);
+      const resumoTamanhos = tamanhos.map(t => `${t.label} ${brl(t.preco)}`).join(' · ');
       const row = document.createElement('div');
       row.className = 'list-item';
       row.innerHTML = `
         <div>
           <div class="li-main">${p.nome}</div>
-          <div class="li-sub">${brl(p.preco)} · ${p.tamanho || 'sem descrição'}</div>
+          <div class="li-sub">${resumoTamanhos}</div>
         </div>
         <div class="li-actions">
           <button class="li-icon-btn" data-edit-copo="${p.id}">✏️</button>
@@ -2117,27 +2261,71 @@ const Config = (() => {
         </div>`;
       container.appendChild(row);
     });
-    container.querySelectorAll('[data-edit-copo]').forEach(b => b.addEventListener('click', () => editCopo(b.dataset.editCopo)));
+    container.querySelectorAll('[data-edit-copo]').forEach(b => b.addEventListener('click', () => abrirEditCopoModal(b.dataset.editCopo)));
     container.querySelectorAll('[data-del-copo]').forEach(b => b.addEventListener('click', () => {
       DB.deleteProdutoWithUndo(b.dataset.delCopo, b.dataset.label);
     }));
   }
 
-  function editCopo(id) {
+  /* ---------- Modal: editar copo preparado (nome + tamanhos/preços) ---------- */
+  let editCopoId = null;
+  let editCopoTamanhos = [];
+
+  function abrirEditCopoModal(id) {
     const p = DB.getProdutos().find(x => x.id === id);
     if (!p) return;
-    const nome = prompt('Nome do copo:', p.nome);
-    if (nome === null) return;
-    const preco = prompt('Preço de venda (R$):', p.preco);
-    if (preco === null) return;
-    const descricao = prompt('Descrição (aparece no cardápio do cliente, ex: "300ml" ou texto livre):', p.tamanho || '');
-    if (descricao === null) return;
-    DB.updateProduto(id, {
-      nome: nome.trim() || p.nome,
-      preco: parseFloat(preco) || p.preco,
-      tamanho: descricao.trim()
+    editCopoId = id;
+    editCopoTamanhos = getTamanhosProduto(p).map(t => ({ ...t }));
+    document.getElementById('edit-copo-nome').value = p.nome;
+    document.getElementById('edit-copo-tam-nome').value = '';
+    document.getElementById('edit-copo-tam-preco').value = '';
+    renderEditCopoTamanhosList();
+    document.getElementById('editCopoModalOverlay').style.display = 'flex';
+  }
+
+  function fecharEditCopoModal() {
+    document.getElementById('editCopoModalOverlay').style.display = 'none';
+    editCopoId = null;
+  }
+
+  function renderEditCopoTamanhosList() {
+    const container = document.getElementById('edit-copo-tamanhos-list');
+    container.innerHTML = editCopoTamanhos.map((t, idx) => `
+      <div class="recipe-row">
+        <span>${t.label} — ${brl(t.preco)}</span>
+        <button data-idx="${idx}">✕</button>
+      </div>`).join('') || '<div class="empty-note">Adicione ao menos um tamanho.</div>';
+    container.querySelectorAll('button[data-idx]').forEach(b => b.addEventListener('click', () => {
+      if (editCopoTamanhos.length <= 1) { toast('O produto precisa de ao menos 1 tamanho.'); return; }
+      editCopoTamanhos.splice(parseInt(b.dataset.idx), 1);
+      renderEditCopoTamanhosList();
+    }));
+  }
+
+  function addEditCopoTamanho() {
+    const nomeInput = document.getElementById('edit-copo-tam-nome');
+    const precoInput = document.getElementById('edit-copo-tam-preco');
+    const label = nomeInput.value.trim();
+    const preco = parseFloat(precoInput.value);
+    if (!label || !preco || preco <= 0) { toast('Informe o nome do tamanho e o preço.'); return; }
+    editCopoTamanhos.push({ label, preco });
+    nomeInput.value = ''; precoInput.value = '';
+    renderEditCopoTamanhosList();
+  }
+
+  function salvarEditCopo() {
+    if (!editCopoId) return;
+    const nome = document.getElementById('edit-copo-nome').value.trim();
+    if (!nome) { toast('Informe o nome do produto.'); return; }
+    if (!editCopoTamanhos.length) { toast('Adicione ao menos um tamanho.'); return; }
+    DB.updateProduto(editCopoId, {
+      nome,
+      tamanhos: editCopoTamanhos.slice(),
+      tamanho: editCopoTamanhos[0].label,
+      preco: editCopoTamanhos[0].preco
     });
     toast('Copo atualizado ✅');
+    fecharEditCopoModal();
   }
 
   function renderAvulsosList() {
@@ -2314,6 +2502,12 @@ const Config = (() => {
     document.getElementById('loja-loc-gps').addEventListener('click', usarGpsLoja);
     document.getElementById('taxa-add').addEventListener('click', addTaxa);
     document.getElementById('taxa-minima-save').addEventListener('click', saveTaxaMinima);
+    document.getElementById('editCopoModalClose').addEventListener('click', fecharEditCopoModal);
+    document.getElementById('editCopoModalOverlay').addEventListener('click', e => {
+      if (e.target.id === 'editCopoModalOverlay') fecharEditCopoModal();
+    });
+    document.getElementById('edit-copo-tam-add').addEventListener('click', addEditCopoTamanho);
+    document.getElementById('edit-copo-save').addEventListener('click', salvarEditCopo);
   }
 
   return { init, renderProdutos, renderLoja };

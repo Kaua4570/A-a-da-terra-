@@ -221,9 +221,9 @@ textarea.pill-input{ border-radius:18px; resize:vertical; min-height:60px; }
 
 .cup-empty-label{ text-align:center; color:var(--text-dim); font-size:.72rem; font-weight:600; margin-bottom:10px; letter-spacing:.4px; text-transform:uppercase; }
 
-.builder-summary{ display:flex; gap:10px; margin:14px 0 22px; }
+.builder-summary{ display:flex; flex-wrap:wrap; gap:10px; margin:14px 0 22px; }
 .builder-summary .stat{
-  flex:1; background:var(--glass); border:1px solid var(--glass-border); border-radius:18px; padding:12px; text-align:center; backdrop-filter:blur(10px);
+  flex:1; min-width:72px; background:var(--glass); border:1px solid var(--glass-border); border-radius:18px; padding:12px; text-align:center; backdrop-filter:blur(10px);
 }
 .builder-summary .stat .lbl{ color:var(--text-dim); font-size:.62rem; font-weight:700; letter-spacing:.8px; text-transform:uppercase; }
 .builder-summary .stat .val{ font-size:1.15rem; font-weight:800; color:var(--secondary); margin-top:2px; }
@@ -276,6 +276,26 @@ textarea.pill-input{ border-radius:18px; resize:vertical; min-height:60px; }
 .extra-stepper .count{ font-weight:800; font-size:.85rem; min-width:14px; text-align:center; }
 .extra-stepper.full{ width:100%; }
 .extra-stepper.full button{ flex:1; border-radius:999px; height:32px; }
+
+/* ===== Tamanhos dinâmicos — Copos Prontos (cardápio do cliente) ===== */
+.size-pill-row-sm{ display:flex; flex-wrap:wrap; gap:5px; margin-bottom:10px; }
+.size-pill-sm{
+  border:1px solid var(--glass-border); background:rgba(255,255,255,.05); color:var(--text-dim);
+  font-weight:700; font-size:.68rem; padding:5px 12px; border-radius:999px; cursor:pointer; transition:all .15s ease;
+}
+.size-pill-sm.active{
+  background:linear-gradient(135deg,var(--primary),#c9631f); color:#fff; border-color:var(--primary);
+  box-shadow:0 4px 12px rgba(226,121,56,.4);
+}
+
+/* ===== Adicionais: grátis x premium ===== */
+.adicionais-hint{ color:var(--text-dim); font-size:.72rem; line-height:1.4; margin:2px 0 10px; }
+.tag-cat{
+  align-self:flex-start; font-size:.6rem; font-weight:800; padding:2px 8px; border-radius:999px; margin-bottom:2px;
+}
+.tag-cat.gratis{ background:rgba(43,83,56,.35); color:#eef2e9; border:1px solid var(--green); }
+.tag-cat.premium{ background:rgba(226,121,56,.18); color:var(--secondary); border:1px solid var(--primary); }
+.extra-card.is-gratis.selected{ border-color:var(--green); box-shadow:0 0 0 1px var(--green), 0 12px 26px rgba(62,123,83,.28); }
 
 .builder-cta{ position:sticky; bottom:14px; margin-top:6px; z-index:5; }
 
@@ -428,9 +448,49 @@ const state = {
   tipoEntrega: 'retirada', bairro: '', rua: '', complemento: '', entregaLoc: null, numeroPedido: null, ultimaTaxa: 0,
   precisaTroco: null, trocoPara: null, pedidoClienteId: null
 };
-const data = { produtos: [], avulsos: [], adicionais: [], config: { tamanhos: [], chavePix: '', lojaLocalizacao: null, faixasEntrega: [], telefoneLoja: '' } };
+const data = { produtos: [], avulsos: [], adicionais: [], config: { tamanhos: [
+  { key: '330ml', label: '330ml', preco: 15.90 },
+  { key: '550ml', label: '550ml', preco: 19.20 },
+  { key: '770ml', label: '770ml', preco: 26.90 }
+], chavePix: '', lojaLocalizacao: null, faixasEntrega: [], telefoneLoja: '' } };
 
 function brl(v) { return (v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }); }
+
+/* ==================== TAMANHOS POR PRODUTO (Copos Prontos) ====================
+   Mesmo esquema usado no painel de gestão: cada produto pode ter uma lista
+   `tamanhos: [{label, preco}, ...]`. Produtos antigos (sem essa lista) caem
+   automaticamente em um tamanho único, usando os campos legados. */
+function getTamanhosProduto(p) {
+  if (Array.isArray(p.tamanhos) && p.tamanhos.length) return p.tamanhos;
+  return [{ label: p.tamanho || 'Único', preco: p.preco || 0 }];
+}
+
+/* ==================== ADICIONAIS: GRÁTIS x PREMIUM ====================
+   Até 2 escolhas da categoria "gratis" saem de graça por copo; a partir da
+   3ª (ou qualquer item "premium"), cobra o valor configurado. */
+const ADICIONAIS_GRATIS_PADRAO = ['leite ninho', 'leite em pó', 'leite em po', 'leite condensado', 'amendoim', 'paçoca', 'pacoca', 'confete', 'granulado', 'gotas de chocolate', 'chocolate em gotas', 'banana'];
+const ADICIONAIS_PREMIUM_PADRAO = ['morango', 'nutella', 'ovomaltine', 'creme de ninho', 'm&m', 'mms', 'm&ms', 'uva'];
+
+function categoriaAdicional(item) {
+  if (!item) return 'premium';
+  if (item.categoriaAdicional === 'gratis' || item.categoriaAdicional === 'premium') return item.categoriaAdicional;
+  const n = (item.nome || '').toLowerCase();
+  if (ADICIONAIS_GRATIS_PADRAO.some(k => n.includes(k))) return 'gratis';
+  if (ADICIONAIS_PREMIUM_PADRAO.some(k => n.includes(k))) return 'premium';
+  return 'premium';
+}
+
+function calcAdicionaisTotal(tapsArray, estoqueList) {
+  let freeUsed = 0, total = 0;
+  tapsArray.forEach(id => {
+    const item = estoqueList.find(x => x.id === id);
+    if (!item) return;
+    const cat = categoriaAdicional(item);
+    if (cat === 'gratis' && freeUsed < 2) { freeUsed++; }
+    else { total += (item.precoAdicional || 0); }
+  });
+  return { total, freeUsed };
+}
 
 function calcDistKm(lat1, lon1, lat2, lon2) {
   const toRad = v => v * Math.PI / 180;
@@ -693,11 +753,17 @@ function emojiOrPhoto(item, cls) {
   return emojis;
 }
 
-function addPreparado(p) {
-  const existing = state.cart.find(c => c.refId === p.id && c.tipo === 'preparado');
+function addPreparado(p, sizeIdx) {
+  sizeIdx = sizeIdx || 0;
+  const tamanhos = getTamanhosProduto(p);
+  const size = tamanhos[sizeIdx] || tamanhos[0];
+  const multi = tamanhos.length > 1;
+  const refId = p.id + '::' + sizeIdx;
+  const nomeFormatado = multi ? `${p.nome} (${size.label})` : p.nome;
+  const existing = state.cart.find(c => c.refId === refId && c.tipo === 'preparado');
   if (existing) existing.qtd++;
   else state.cart.push({
-    refId: p.id, tipo: 'preparado', nome: p.nome, preco: p.preco, qtd: 1, obs: '', custo: p.custo || 0,
+    refId, tipo: 'preparado', nome: nomeFormatado, preco: size.preco, qtd: 1, obs: '', custo: p.custo || 0,
     composicao: (p.receita || []).map(r => ({ estoqueId: r.estoqueId, porcaoQtd: r.qtd }))
   });
   render();
@@ -717,7 +783,7 @@ function commitCup() {
   if (!state.builderSize) { alert('Escolha o tamanho do copo primeiro.'); return; }
   const sizeDef = data.config.tamanhos.find(s => s.key === state.builderSize);
   const nomesAdicionais = state.builderTaps.map(id => (data.adicionais.find(a => a.id === id) || {}).nome).filter(Boolean);
-  const adTotal = state.builderTaps.reduce((s, id) => { const a = data.adicionais.find(x => x.id === id); return s + (a ? a.precoAdicional : 0); }, 0);
+  const { total: adTotal } = calcAdicionaisTotal(state.builderTaps, data.adicionais);
   const custo = state.builderTaps.reduce((s, id) => {
     const a = data.adicionais.find(x => x.id === id); if (!a) return s;
     const custoUnit = a.quantidade > 0 ? (a.valor / a.quantidade) : 0;
@@ -767,7 +833,7 @@ function render() {
       </div>
       <div class="cat-row anim-in" id="catRow" style="animation-delay:.1s">
         <button class="cat-pill ripple ${state.cat === 'preparado' ? 'active' : ''}" data-cat="preparado">🧋 Copos prontos</button>
-        <button class="cat-pill ripple ${state.cat === 'criar' ? 'active' : ''}" data-cat="criar">🥣 Monte o seu</button>
+        <button class="cat-pill ripple ${state.cat === 'criar' ? 'active' : ''}" data-cat="criar">🥣 Nesse Eu Que Mando</button>
         <button class="cat-pill ripple ${state.cat === 'produtos' ? 'active' : ''}" data-cat="produtos">🥤 Produtos</button>
       </div>
       <div id="menuArea"></div>
@@ -1028,10 +1094,16 @@ function renderMenuArea() {
     area.innerHTML = '';
     const list = data.produtos.filter(p => matchesSearch(p.nome));
     if (!list.length) { area.innerHTML = `<div class="empty-note">${data.produtos.length ? '🔍 Nada encontrado.' : 'Nenhum copo preparado disponível no momento.'}</div>`; return; }
+    if (!state.selectedSizes) state.selectedSizes = {};
     list.forEach((p, i) => {
-      const inCart = state.cart.find(c => c.refId === p.id && c.tipo === 'preparado');
+      const tamanhos = getTamanhosProduto(p);
+      const multi = tamanhos.length > 1;
+      const idx = state.selectedSizes[p.id] || 0;
+      const sizeAtual = tamanhos[idx] || tamanhos[0];
+      const refIdAtual = p.id + '::' + idx;
+      const inCart = state.cart.find(c => c.refId === refIdAtual && c.tipo === 'preparado');
       const card = document.createElement('div');
-      card.className = 'product-card ripple anim-in';
+      card.className = 'product-card anim-in';
       card.style.animationDelay = (i * 0.05) + 's';
       card.innerHTML = `
         <div class="media">${p.foto ? `<img src="${p.foto}">` : emojiOrPhoto(p)}
@@ -1039,10 +1111,24 @@ function renderMenuArea() {
         </div>
         <div class="body">
           <div class="nome">${p.nome}</div>
-          <div class="desc">${p.tamanho || 'Copo pronto, feito na hora.'}</div>
-          <div class="foot"><span class="preco">${brl(p.preco)}</span><button class="add-btn">Adicionar</button></div>
+          ${multi ? `<div class="size-pill-row-sm" data-prod="${p.id}">
+            ${tamanhos.map((t, ti) => `<button type="button" class="size-pill-sm ${ti === idx ? 'active' : ''}" data-size-idx="${ti}">${t.label}</button>`).join('')}
+          </div>` : `<div class="desc">${sizeAtual.label !== 'Único' ? sizeAtual.label : 'Copo pronto, feito na hora.'}</div>`}
+          <div class="foot"><span class="preco">${brl(sizeAtual.preco)}</span><button class="add-btn ripple ilcp-add">Adicionar</button></div>
         </div>`;
-      card.addEventListener('click', () => addPreparado(p));
+      if (multi) {
+        card.querySelectorAll('[data-size-idx]').forEach(pill => {
+          pill.addEventListener('click', (e) => {
+            e.stopPropagation();
+            state.selectedSizes[p.id] = parseInt(pill.dataset.sizeIdx);
+            renderMenuArea();
+          });
+        });
+      }
+      card.querySelector('.ilcp-add').addEventListener('click', (e) => {
+        e.stopPropagation();
+        addPreparado(p, state.selectedSizes[p.id] || 0);
+      });
       area.appendChild(card);
     });
   }
@@ -1078,15 +1164,16 @@ function renderMenuArea() {
 /* ==================== MONTE SEU AÇAÍ (builder com preview ao vivo) ==================== */
 function renderBuilder(area) {
   const sizes = data.config.tamanhos;
-  const fillPct = state.builderSize === '300ml' ? 45 : state.builderSize === '500ml' ? 62 : state.builderSize === '700ml' ? 80 : state.builderSize ? 92 : 0;
+  const sizeIdx = state.builderSize ? sizes.findIndex(s => s.key === state.builderSize) : -1;
+  const fillPct = sizeIdx < 0 ? 0 : Math.round(40 + (sizeIdx / Math.max(sizes.length - 1, 1)) * 52);
   const sizeDef = state.builderSize ? sizes.find(s => s.key === state.builderSize) : null;
-  const extrasTotal = state.builderTaps.reduce((s,id)=>{const a=data.adicionais.find(x=>x.id===id);return s+(a?a.precoAdicional:0);},0);
+  const { total: extrasTotal, freeUsed } = calcAdicionaisTotal(state.builderTaps, data.adicionais);
   const total = (sizeDef ? sizeDef.preco : 0) + extrasTotal;
 
   area.innerHTML = `
     <div class="builder-hero anim-in">
-      <div class="builder-eyebrow">Construtor ao vivo</div>
-      <div class="builder-title">Monte seu açaí perfeito</div>
+      <div class="builder-eyebrow">Nesse Eu Que Mando</div>
+      <div class="builder-title">Monte seu açaí do seu jeito</div>
     </div>
 
     <div class="cup-stage">
@@ -1107,6 +1194,7 @@ function renderBuilder(area) {
     <div class="builder-summary">
       <div class="stat"><div class="lbl">Tamanho</div><div class="val">${sizeDef ? sizeDef.label : '—'}</div></div>
       <div class="stat"><div class="lbl">Itens</div><div class="val">${state.builderTaps.length}</div></div>
+      <div class="stat"><div class="lbl">🎁 Grátis</div><div class="val">${Math.min(freeUsed,2)}/2</div></div>
       <div class="stat"><div class="lbl">Total</div><div class="val">${brl(total)}</div></div>
     </div>
 
@@ -1117,6 +1205,7 @@ function renderBuilder(area) {
 
     <div class="step-block anim-in">
       <div class="head"><span class="num">2</span><span class="head-title">Adicionais</span></div>
+      <p class="adicionais-hint">🎁 As 2 primeiras escolhas entre os adicionais gratuitos saem de graça. Itens premium e a partir do 3º gratuito têm custo extra.</p>
       <div class="extra-grid" id="adicGrid"></div>
     </div>
 
@@ -1139,14 +1228,17 @@ function renderBuilder(area) {
   if (!data.adicionais.length) { adicGrid.innerHTML = '<div class="empty-note">Nenhum adicional disponível.</div>'; }
   data.adicionais.forEach(a => {
     const count = state.builderTaps.filter(id => id === a.id).length;
+    const cat = categoriaAdicional(a);
     const card = document.createElement('div');
-    card.className = 'extra-card' + (count > 0 ? ' selected' : '');
+    card.className = 'extra-card' + (count > 0 ? ' selected' : '') + (cat === 'gratis' ? ' is-gratis' : ' is-premium');
     const emojis = (a.emojis && a.emojis.length) ? a.emojis.join('') : '✨';
+    const precoLabel = cat === 'gratis' ? `Grátis (até 2) · +${brl(a.precoAdicional)} depois` : `+ ${brl(a.precoAdicional)}`;
     card.innerHTML = `
       ${count > 0 ? `<span class="qty-badge">×${count}</span>` : ''}
+      <span class="tag-cat ${cat}">${cat === 'gratis' ? '🎁 grátis' : '💎 premium'}</span>
       <span class="ico">${emojis}</span>
       <span class="nome">${a.nome}</span>
-      <span class="preco">+ ${brl(a.precoAdicional)}</span>
+      <span class="preco">${precoLabel}</span>
       <div class="extra-stepper full">
         <button class="ripple minus" data-minus="${a.id}" ${count === 0 ? 'disabled' : ''}>−</button>
         <span class="count">${count}</span>

@@ -679,3 +679,38 @@ canvas{ width:100%; }
   to{ opacity:1; transform: translateY(0) scale(1); }
 }
 
+/* ==================== TAMANHOS DINÂMICOS — COPOS PRONTOS ==================== */
+.pdv-prod-sized{ padding-bottom:10px; gap:6px; }
+.size-pill-row-sm{ display:flex; flex-wrap:wrap; gap:4px; margin:2px 0; }
+.size-pill-sm{
+  border:1px solid rgba(226,121,56,.4); background: rgba(255,255,255,.05);
+  color: var(--text-dim); font-weight:700; font-size:.66rem; padding:3px 9px;
+  border-radius:999px; cursor:pointer; transition: all .12s ease;
+}
+.size-pill-sm.active{
+  background: var(--yellow-dark); color:var(--ink); border-color: var(--yellow-dark);
+  box-shadow: 0 0 8px rgba(240,144,84,.4);
+}
+.pdv-prod-sized .preco-dinamico{
+  color: var(--glow-gold); text-shadow: 0 0 8px rgba(240,144,84,.55); font-weight:800; font-size:.85rem;
+}
+.btn-add-sized{
+  border:none; cursor:pointer; margin-top:4px; padding:7px 10px; border-radius:999px;
+  background: var(--green); color:#f8f5ee; font-weight:800; font-size:.74rem;
+  box-shadow: 0 0 8px rgba(62,123,83,.35);
+}
+.btn-add-sized:active{ transform: scale(.95); }
+
+/* ==================== ADICIONAIS — GRÁTIS x PREMIUM ==================== */
+.adicionais-resumo{
+  color: var(--yellow); font-weight:800; font-size:.82rem; margin:4px 0 8px;
+  text-shadow: 0 0 8px rgba(240,144,84,.3);
+}
+.pdv-adicional-btn{ position:relative; }
+.tag-gratis, .tag-premium{
+  position:absolute; top:6px; right:6px; font-size:.6rem; font-weight:800;
+  padding:2px 6px; border-radius:999px;
+}
+.tag-gratis{ background: rgba(43,83,56,.85); color:#f8f5ee; border:1px solid var(--green); }
+.tag-premium{ background: rgba(226,121,56,.2); color: var(--yellow); border:1px solid var(--yellow-dark); }
+

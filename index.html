@@ -184,6 +184,10 @@
           <input type="number" step="0.01" id="ent-adicional-preco" placeholder="Preço de venda do adicional (R$)" class="pill-input">
           <input type="number" step="0.01" id="ent-adicional-porcao" placeholder="Qtd usada por porção" class="pill-input">
         </div>
+        <div class="chip-row" id="ent-adicional-categoria-row" style="display:none;">
+          <button type="button" class="chip active" data-cat-adicional="gratis">🎁 Grátis (até 2 por copo)</button>
+          <button type="button" class="chip" data-cat-adicional="premium">💎 Premium (sempre cobra)</button>
+        </div>
         <div class="emoji-picker-wrap">
           <span class="emoji-picker-label">Escolha até 3 emojis (opcional):</span>
           <div class="emoji-picker" id="ent-emoji-picker"></div>
@@ -240,17 +244,18 @@
           <div id="cri-modo-receita">
             <div class="field-stack">
               <input type="text" id="cri-nome" placeholder="Nome do produto (ex: Açaí Especial)" class="pill-input">
+            </div>
+            <h3 class="card-subtitle">Tamanhos e preços de venda</h3>
+            <div class="tamanhos-builder">
               <div class="field-row">
-                <input type="number" step="0.01" id="cri-preco" placeholder="Preço de venda (R$)" class="pill-input">
-                <select id="cri-tamanho" class="pill-input">
-                  <option value="300ml">300 ml</option>
-                  <option value="500ml">500 ml</option>
-                  <option value="700ml">700 ml</option>
-                  <option value="Outro">Outro / Un</option>
-                </select>
+                <input type="text" id="cri-tam-nome" placeholder="Nome do tamanho (ex: 330ml)" class="pill-input">
+                <input type="number" step="0.01" id="cri-tam-preco" placeholder="Preço (R$)" class="pill-input tiny">
+                <button class="btn-round" id="cri-tam-add">+</button>
               </div>
+              <div class="recipe-list" id="cri-tamanhos-list"></div>
             </div>
             <div class="recipe-builder">
+              <h3 class="card-subtitle">Receita (ingredientes)</h3>
               <div class="field-row">
                 <select id="cri-ingrediente" class="pill-input"></select>
                 <input type="number" step="0.01" id="cri-ing-qtd" placeholder="Qtd" class="pill-input tiny">
@@ -263,6 +268,7 @@
               <div><span>Lucro</span><b id="cri-lucro">R$ 0,00</b></div>
               <div><span>Margem</span><b id="cri-margem">0%</b></div>
             </div>
+            <p class="config-note">Lucro/margem calculados com base no preço do 1º tamanho cadastrado.</p>
             <div class="btn-pair">
               <button class="btn-gray" id="cri-del">Del</button>
               <button class="btn-confirm-green" id="cri-add">Finalizar</button>
@@ -307,6 +313,27 @@
         </div>
       </div>
     </div>
+
+    <!-- ===== MODAL: EDITAR COPO PREPARADO (nome + tamanhos/preços) ===== -->
+    <div class="modal-overlay" id="editCopoModalOverlay" style="display:none;">
+      <div class="modal-card glass-modal">
+        <div class="modal-head">
+          <h2><img src="copo-acai-3d.png" class="modal-head-icon"> Editar copo preparado</h2>
+          <button class="modal-close" id="editCopoModalClose">✕</button>
+        </div>
+        <div class="modal-body">
+          <input type="text" id="edit-copo-nome" placeholder="Nome do produto" class="pill-input">
+          <h3 class="card-subtitle">Tamanhos e preços</h3>
+          <div class="field-row">
+            <input type="text" id="edit-copo-tam-nome" placeholder="Nome do tamanho (ex: 330ml)" class="pill-input">
+            <input type="number" step="0.01" id="edit-copo-tam-preco" placeholder="Preço (R$)" class="pill-input tiny">
+            <button class="btn-round" id="edit-copo-tam-add">+</button>
+          </div>
+          <div class="recipe-list" id="edit-copo-tamanhos-list"></div>
+          <button class="btn-confirm-green" id="edit-copo-save" style="width:100%; margin-top:14px;">💾 Salvar alterações</button>
+        </div>
+      </div>
+    </div>
   </section>
 
   <!-- ===== TELA 2: VENDA (PDV) ===== -->
@@ -336,6 +363,7 @@
           <h3 class="card-subtitle">Tamanho</h3>
           <div class="chip-row" id="pdv-size-toggle"></div>
           <h3 class="card-subtitle">Adicionais</h3>
+          <div class="adicionais-resumo" id="pdv-adicionais-resumo">🎁 Adicionais grátis usados: 0/2</div>
           <div class="pdv-product-grid" id="pdv-adicionais-grid"></div>
           <div class="builder-total">Subtotal do copo: <b id="pdv-builder-total">R$ 0,00</b></div>
         </div>
@@ -464,9 +492,9 @@
         <div class="card">
           <h2 class="card-title">Vendas referente</h2>
           <div class="chip-row" id="fin-size-toggle">
-            <button class="chip active" data-size="300ml">300ml</button>
-            <button class="chip" data-size="500ml">500ml</button>
-            <button class="chip" data-size="700ml">700ml</button>
+            <button class="chip active" data-size="330ml">330ml</button>
+            <button class="chip" data-size="550ml">550ml</button>
+            <button class="chip" data-size="770ml">770ml</button>
           </div>
           <div class="size-summary" id="fin-size-summary"></div>
         </div>
