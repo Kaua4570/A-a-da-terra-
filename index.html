@@ -151,48 +151,54 @@
     <div class="grid-2">
 
       <div class="card">
-        <div class="field-row">
-          <input type="text" id="ent-nome" placeholder="Nome do produto" class="pill-input">
-          <input type="text" id="ent-marca" placeholder="Marca" class="pill-input">
+        <div class="section-header-row collapsible-header" id="ent-form-toggle">
+          <h2 class="card-title">Entrada de produtos</h2>
+          <span class="chevron" id="ent-form-chevron">▾</span>
         </div>
-        <div class="cup-visual"><div class="cup"><div class="cup-liquid"></div></div></div>
-        <div class="field-stack">
-          <input type="number" step="0.01" id="ent-valor" placeholder="Valor de compra (R$)" class="pill-input">
+        <div class="collapsible-body" id="ent-form-body">
           <div class="field-row">
-            <select id="ent-unidade" class="pill-input">
-              <option value="L">Litros (L)</option>
-              <option value="Kg">Quilos (Kg)</option>
-              <option value="Un">Unidade (Un)</option>
-              <option value="g">Gramas (g)</option>
-              <option value="ml">Mililitros (ml)</option>
-            </select>
-            <input type="number" step="0.01" id="ent-qtd" placeholder="Quantidade" class="pill-input">
+            <input type="text" id="ent-nome" placeholder="Nome do produto" class="pill-input">
+            <input type="text" id="ent-marca" placeholder="Marca" class="pill-input">
           </div>
-          <div class="chip-row" id="ent-tipo-buttons">
-            <button type="button" class="chip tipo-chip active" data-tipo="Produto pronto">Produto pronto</button>
-            <button type="button" class="chip tipo-chip" data-tipo="Condimento">Condimento</button>
-            <button type="button" class="chip tipo-chip" data-tipo="Matéria-prima">Matéria-prima</button>
+          <div class="cup-visual"><div class="cup"><div class="cup-liquid"></div></div></div>
+          <div class="field-stack">
+            <input type="number" step="0.01" id="ent-valor" placeholder="Valor de compra (R$)" class="pill-input">
+            <div class="field-row">
+              <select id="ent-unidade" class="pill-input">
+                <option value="L">Litros (L)</option>
+                <option value="Kg">Quilos (Kg)</option>
+                <option value="Un">Unidade (Un)</option>
+                <option value="g">Gramas (g)</option>
+                <option value="ml">Mililitros (ml)</option>
+              </select>
+              <input type="number" step="0.01" id="ent-qtd" placeholder="Quantidade" class="pill-input">
+            </div>
+            <div class="chip-row" id="ent-tipo-buttons">
+              <button type="button" class="chip tipo-chip active" data-tipo="Produto pronto">Produto pronto</button>
+              <button type="button" class="chip tipo-chip" data-tipo="Condimento">Condimento</button>
+              <button type="button" class="chip tipo-chip" data-tipo="Matéria-prima">Matéria-prima</button>
+            </div>
+            <input type="text" id="ent-tipo" placeholder="Tipo (ex: Matéria-prima, Condimento, Unidade)" class="pill-input" style="display:none;">
+            <input type="text" id="ent-fornecedor" placeholder="Contato do fornecedor" class="pill-input">
           </div>
-          <input type="text" id="ent-tipo" placeholder="Tipo (ex: Matéria-prima, Condimento, Unidade)" class="pill-input" style="display:none;">
-          <input type="text" id="ent-fornecedor" placeholder="Contato do fornecedor" class="pill-input">
+          <label class="checkbox-row">
+            <input type="checkbox" id="ent-is-adicional">
+            <span>🥄 Este item é um adicional (aparece no "Criar copo")</span>
+          </label>
+          <div class="field-row" id="ent-adicional-fields" style="display:none;">
+            <input type="number" step="0.01" id="ent-adicional-preco" placeholder="Preço de venda do adicional (R$)" class="pill-input">
+            <input type="number" step="0.01" id="ent-adicional-porcao" placeholder="Qtd usada por porção" class="pill-input">
+          </div>
+          <div class="chip-row" id="ent-adicional-categoria-row" style="display:none;">
+            <button type="button" class="chip active" data-cat-adicional="gratis">🎁 Grátis (até 2 por copo)</button>
+            <button type="button" class="chip" data-cat-adicional="premium">💎 Premium (sempre cobra)</button>
+          </div>
+          <div class="emoji-picker-wrap">
+            <span class="emoji-picker-label">Escolha até 3 emojis (opcional):</span>
+            <div class="emoji-picker" id="ent-emoji-picker"></div>
+          </div>
+          <button class="btn-confirm" id="ent-add">✅ Adicionar</button>
         </div>
-        <label class="checkbox-row">
-          <input type="checkbox" id="ent-is-adicional">
-          <span>🥄 Este item é um adicional (aparece no "Criar copo")</span>
-        </label>
-        <div class="field-row" id="ent-adicional-fields" style="display:none;">
-          <input type="number" step="0.01" id="ent-adicional-preco" placeholder="Preço de venda do adicional (R$)" class="pill-input">
-          <input type="number" step="0.01" id="ent-adicional-porcao" placeholder="Qtd usada por porção" class="pill-input">
-        </div>
-        <div class="chip-row" id="ent-adicional-categoria-row" style="display:none;">
-          <button type="button" class="chip active" data-cat-adicional="gratis">🎁 Grátis (até 2 por copo)</button>
-          <button type="button" class="chip" data-cat-adicional="premium">💎 Premium (sempre cobra)</button>
-        </div>
-        <div class="emoji-picker-wrap">
-          <span class="emoji-picker-label">Escolha até 3 emojis (opcional):</span>
-          <div class="emoji-picker" id="ent-emoji-picker"></div>
-        </div>
-        <button class="btn-confirm" id="ent-add">✅ Adicionar</button>
       </div>
 
       <div class="card">
@@ -249,9 +255,11 @@
             <div class="tamanhos-builder">
               <div class="field-row">
                 <input type="text" id="cri-tam-nome" placeholder="Nome do tamanho (ex: 330ml)" class="pill-input">
+                <input type="number" step="0.01" id="cri-tam-volume" placeholder="Volume (ex: 500)" class="pill-input tiny">
                 <input type="number" step="0.01" id="cri-tam-preco" placeholder="Preço (R$)" class="pill-input tiny">
                 <button class="btn-round" id="cri-tam-add">+</button>
               </div>
+              <p class="config-note" style="margin-top:4px;">Informe o volume (ex: 500 para 500ml, 1000 para 1L) usando a mesma unidade em todos os tamanhos — assim o custo e o consumo de estoque escalam automaticamente entre os tamanhos.</p>
               <div class="recipe-list" id="cri-tamanhos-list"></div>
             </div>
             <div class="recipe-builder">
@@ -286,6 +294,32 @@
           </div>
         </div>
 
+        <div class="card card-dark">
+          <h2 class="card-title">🍱 Criar Combo</h2>
+          <p class="config-note">Junte copos prontos (com o tamanho certinho) e, se quiser, itens avulsos digitados na mão — depois é só ajustar o preço final do combo.</p>
+          <div class="field-stack">
+            <input type="text" id="combo-nome" placeholder="Nome do combo (ex: Combo Casal)" class="pill-input">
+          </div>
+          <h3 class="card-subtitle">Adicionar copo do cardápio</h3>
+          <div class="field-row">
+            <select id="combo-produto" class="pill-input"></select>
+            <select id="combo-produto-tamanho" class="pill-input tiny"></select>
+            <button class="btn-round" id="combo-produto-add">+</button>
+          </div>
+          <h3 class="card-subtitle">Adicionar item avulso (só o nome)</h3>
+          <div class="field-row">
+            <input type="text" id="combo-texto-nome" placeholder="Ex: Coca-Cola extra" class="pill-input">
+            <button class="btn-round" id="combo-texto-add">+</button>
+          </div>
+          <div class="recipe-list" id="combo-itens-list"></div>
+          <h3 class="card-subtitle">Preço de venda do combo</h3>
+          <div class="field-row">
+            <input type="number" step="0.01" id="combo-preco" placeholder="Preço final (R$)" class="pill-input">
+          </div>
+          <p class="config-note" id="combo-sugestao"></p>
+          <button class="btn-confirm-green" id="combo-add" style="width:100%; margin-top:6px;">Finalizar Combo</button>
+        </div>
+
         <div class="card">
           <h2 class="card-title">Fotos dos produtos</h2>
           <p class="config-note">Escolha um produto e envie a foto dele. Aparece no PDV e no cardápio do cliente (QR code).</p>
@@ -304,6 +338,12 @@
           <h2 class="card-title">Gerenciar Copos Preparados</h2>
           <p class="config-note">Produtos criados acima. Edite ou exclua os que não usar mais.</p>
           <div class="scroll-list" id="cfg-copos-list"></div>
+        </div>
+
+        <div class="card">
+          <h2 class="card-title">Gerenciar Combos</h2>
+          <p class="config-note">Combos criados acima. Edite os itens/preço ou exclua.</p>
+          <div class="scroll-list" id="cfg-combos-list"></div>
         </div>
 
         <div class="card">
@@ -326,11 +366,120 @@
           <h3 class="card-subtitle">Tamanhos e preços</h3>
           <div class="field-row">
             <input type="text" id="edit-copo-tam-nome" placeholder="Nome do tamanho (ex: 330ml)" class="pill-input">
+            <input type="number" step="0.01" id="edit-copo-tam-volume" placeholder="Volume (ex: 500)" class="pill-input tiny">
             <input type="number" step="0.01" id="edit-copo-tam-preco" placeholder="Preço (R$)" class="pill-input tiny">
             <button class="btn-round" id="edit-copo-tam-add">+</button>
           </div>
+          <p class="config-note" style="margin-top:4px;">Toque num tamanho já salvo para ajustar o volume dele.</p>
           <div class="recipe-list" id="edit-copo-tamanhos-list"></div>
           <button class="btn-confirm-green" id="edit-copo-save" style="width:100%; margin-top:14px;">💾 Salvar alterações</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ===== MODAL: EDITAR COMBO ===== -->
+    <div class="modal-overlay" id="editComboModalOverlay" style="display:none;">
+      <div class="modal-card glass-modal">
+        <div class="modal-head">
+          <h2>🍱 Editar combo</h2>
+          <button class="modal-close" id="editComboModalClose">✕</button>
+        </div>
+        <div class="modal-body">
+          <input type="text" id="edit-combo-nome" placeholder="Nome do combo" class="pill-input">
+          <h3 class="card-subtitle">Adicionar copo do cardápio</h3>
+          <div class="field-row">
+            <select id="edit-combo-produto" class="pill-input"></select>
+            <select id="edit-combo-produto-tamanho" class="pill-input tiny"></select>
+            <button class="btn-round" id="edit-combo-produto-add">+</button>
+          </div>
+          <h3 class="card-subtitle">Adicionar item avulso (só o nome)</h3>
+          <div class="field-row">
+            <input type="text" id="edit-combo-texto-nome" placeholder="Ex: Coca-Cola extra" class="pill-input">
+            <button class="btn-round" id="edit-combo-texto-add">+</button>
+          </div>
+          <div class="recipe-list" id="edit-combo-itens-list"></div>
+          <h3 class="card-subtitle">Preço de venda do combo</h3>
+          <div class="field-row">
+            <input type="number" step="0.01" id="edit-combo-preco" placeholder="Preço final (R$)" class="pill-input">
+          </div>
+          <button class="btn-confirm-green" id="edit-combo-save" style="width:100%; margin-top:14px;">💾 Salvar alterações</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ===== MODAL: AJUSTAR / RECORTAR FOTO ===== -->
+    <div class="modal-overlay" id="fotoCropModalOverlay" style="display:none;">
+      <div class="modal-card glass-modal">
+        <div class="modal-head">
+          <h2>🖼️ Ajustar foto</h2>
+          <button class="modal-close" id="fotoCropModalClose">✕</button>
+        </div>
+        <div class="modal-body">
+          <p class="config-note" style="margin-top:0;">Arraste a foto para posicionar. Essa é a área que vai aparecer no card do produto.</p>
+          <div class="crop-stage" id="fotoCropStage">
+            <img id="fotoCropImg" draggable="false">
+            <div class="crop-grid"></div>
+          </div>
+          <div class="crop-zoom-row">
+            <span>🔍</span>
+            <input type="range" id="fotoCropZoom" min="100" max="300" value="100">
+          </div>
+          <div class="btn-pair" style="margin-top:14px;">
+            <button class="btn-gray" id="fotoCropCancel">Cancelar</button>
+            <button class="btn-confirm-green" id="fotoCropConfirm">✅ Usar essa foto</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ===== MODAL: EDITAR ITEM DO ESTOQUE ===== -->
+    <div class="modal-overlay" id="editEstoqueModalOverlay" style="display:none;">
+      <div class="modal-card glass-modal">
+        <div class="modal-head">
+          <h2 id="edit-estoque-nome">Editar item</h2>
+          <button class="modal-close" id="editEstoqueModalClose">✕</button>
+        </div>
+        <div class="modal-body">
+          <div class="field-row">
+            <input type="number" step="0.01" id="edit-estoque-valor" placeholder="Valor em estoque (R$)" class="pill-input">
+            <input type="number" step="0.01" id="edit-estoque-qtd" placeholder="Quantidade" class="pill-input">
+          </div>
+          <p class="config-note" style="margin-top:0;">Tipo do produto:</p>
+          <div class="chip-row" id="edit-estoque-tipo-row">
+            <button type="button" class="chip" data-tipo="Produto pronto">Produto pronto</button>
+            <button type="button" class="chip" data-tipo="Condimento">Condimento</button>
+            <button type="button" class="chip" data-tipo="Matéria-prima">Matéria-prima</button>
+          </div>
+          <div class="chip-row" id="edit-estoque-cat-adicional-row" style="display:none;">
+            <button type="button" class="chip" data-cat-adicional="gratis">🎁 Grátis (até 2 por copo)</button>
+            <button type="button" class="chip" data-cat-adicional="premium">💎 Premium (sempre cobra)</button>
+          </div>
+          <div class="btn-pair" style="margin-top:14px;">
+            <button class="btn-gray" id="editEstoqueCancel">Cancelar</button>
+            <button class="btn-confirm-green" id="editEstoqueSave">💾 Salvar</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ===== MODAL: NOVA COMPRA (REPOSIÇÃO) ===== -->
+    <div class="modal-overlay" id="novaCompraModalOverlay" style="display:none;">
+      <div class="modal-card glass-modal">
+        <div class="modal-head">
+          <h2 id="nova-compra-nome">Nova compra</h2>
+          <button class="modal-close" id="novaCompraModalClose">✕</button>
+        </div>
+        <div class="modal-body">
+          <p class="config-note" style="margin-top:0;" id="nova-compra-atual">Hoje: —</p>
+          <div class="field-row">
+            <input type="number" step="0.01" id="nova-compra-qtd" placeholder="Quantidade comprada" class="pill-input">
+            <input type="number" step="0.01" id="nova-compra-valor" placeholder="Valor pago (R$)" class="pill-input">
+          </div>
+          <p class="config-note" id="nova-compra-preview">Ficará: —</p>
+          <div class="btn-pair" style="margin-top:14px;">
+            <button class="btn-gray" id="novaCompraCancel">Cancelar</button>
+            <button class="btn-confirm-green" id="novaCompraConfirm">✅ Registrar compra</button>
+          </div>
         </div>
       </div>
     </div>
@@ -344,6 +493,7 @@
         <h2 class="card-title">Produto</h2>
         <div class="chip-row" id="pdv-cat-toggle">
           <button class="chip active" data-cat="preparado"><img src="copo-acai-3d.png" class="chip-icon-3d"> Copo preparado</button>
+          <button class="chip" data-cat="combo">🍱 Combo</button>
           <button class="chip" data-cat="criar"><img src="acai-bowl-3d.png" class="chip-icon-3d"> Criar copo</button>
           <button class="chip" data-cat="produtos">🥤 Produtos</button>
         </div>

@@ -84,6 +84,42 @@ function getTamanhosProduto(p) {
   return [{ label: p.tamanho || 'Único', preco: p.preco || 0 }];
 }
 
+/* ==================== VOLUME POR TAMANHO (escala custo e consumo) ====================
+   Cada tamanho pode ter um `volume` (ex: 500 para 500ml, 1000 para 1L — a unidade não
+   importa, só precisa ser a MESMA em todos os tamanhos do mesmo produto). O 1º tamanho
+   cadastrado é a referência: a receita/custo informados na criação do produto valem
+   para ele. Vendendo um tamanho maior/menor, custo e consumo de estoque escalam na
+   mesma proporção do volume. Produtos antigos sem `volume` preenchido continuam com
+   proporção 1 (comportamento de antes, custo fixo). */
+function razaoVolumeTamanho(tamanhos, sizeIdx) {
+  const base = tamanhos[0];
+  const size = tamanhos[sizeIdx] || base;
+  const volBase = parseFloat(base && base.volume) || 0;
+  const volSize = parseFloat(size && size.volume) || 0;
+  if (volBase > 0 && volSize > 0) return volSize / volBase;
+  return 1;
+}
+
+/* ==================== COMBOS ====================
+   Um combo junta: itens "produto" (referenciam um copo pronto + tamanho já
+   cadastrado — participam do desconto de estoque via a receita desse copo)
+   e itens "texto" (só um nome digitado, sem vínculo de estoque, ex: "Coca-Cola
+   extra"). O preço final do combo é sempre digitado/ajustado livremente. */
+function montarComposicaoCombo(itens) {
+  let composicao = [];
+  let custo = 0;
+  (itens || []).forEach(it => {
+    if (it.tipo !== 'produto') return;
+    const p = DB.getProdutos().find(x => x.id === it.produtoId);
+    if (!p) return;
+    const tamanhos = getTamanhosProduto(p);
+    const razao = razaoVolumeTamanho(tamanhos, it.sizeIdx || 0);
+    custo += (p.custo || 0) * razao;
+    (p.receita || []).forEach(r => composicao.push({ estoqueId: r.estoqueId, porcaoQtd: r.qtd * razao }));
+  });
+  return { composicao, custo };
+}
+
 /* ==================== ADICIONAIS: GRÁTIS x PREMIUM ====================
    Categoria "gratis": até 2 escolhas por copo saem de graça (a partir da 3ª,
    cobra o preço normal do adicional). Categoria "premium": sempre cobra.
@@ -246,7 +282,7 @@ const Users = (() => {
 
 /* ==================== MÓDULO: BANCO DE DADOS (Firestore + cache local) ==================== */
 const DB = (() => {
-  const cache = { estoque: [], produtos: [], vendas: [] };
+  const cache = { estoque: [], produtos: [], vendas: [], combos: [] };
   const pendingDelete = {}; // ids ocultos otimisticamente até confirmação/expiração
   const listeners = [];
 
@@ -275,6 +311,7 @@ const DB = (() => {
     watchCollection('estoque', 'estoque');
     watchCollection('produtos', 'produtos');
     watchCollection('vendas', 'vendas');
+    watchCollection('combos', 'combos');
   }
 
   function visible(list) { return list.filter(i => !pendingDelete[i.id]); }
@@ -301,15 +338,36 @@ const DB = (() => {
       undoToast(`"${label}" excluído.`, () => { clearTimeout(timer); delete pendingDelete[id]; notify(); });
     },
     adjustEstoqueQtd(id, delta) {
+      // Ajusta a quantidade (consumo, estorno ou correção manual +/-) mantendo
+      // o custo médio por unidade constante: o "valor em estoque" (R$) escala
+      // junto com a quantidade, em vez de ficar travado no valor da última compra.
       const item = cache.estoque.find(i => i.id === id);
       if (!item) {
         reportError(`baixar estoque (item vinculado não encontrado — id: ${id})`, { code: 'not-found', message: 'O produto pode ter sido excluído e recriado. Verifique o vínculo em Produtos/Adicionais.' });
         return { ok: false };
       }
       const antes = parseFloat(item.quantidade) || 0;
+      const valorAntes = parseFloat(item.valor) || 0;
+      const custoUnit = antes > 0 ? (valorAntes / antes) : 0;
       const depois = Math.max(0, antes + delta);
-      fdb.collection('estoque').doc(id).update({ quantidade: depois }).catch(err => reportError(`baixar estoque de "${item.nome}"`, err));
+      const valorDepois = Math.max(0, depois * custoUnit);
+      fdb.collection('estoque').doc(id).update({ quantidade: depois, valor: valorDepois }).catch(err => reportError(`baixar estoque de "${item.nome}"`, err));
       return { ok: true, nome: item.nome, unidade: item.unidade, antes, depois };
+    },
+    registrarCompra(id, qtdComprada, valorPago) {
+      // Reposição de estoque: soma a quantidade comprada e o valor pago com o
+      // que já existe, recalculando o custo médio por unidade automaticamente.
+      const item = cache.estoque.find(i => i.id === id);
+      if (!item) {
+        reportError('registrar compra (item não encontrado)', { code: 'not-found', message: 'O item pode ter sido excluído.' });
+        return { ok: false };
+      }
+      const qtdAntes = parseFloat(item.quantidade) || 0;
+      const valorAntes = parseFloat(item.valor) || 0;
+      const novaQtd = qtdAntes + (parseFloat(qtdComprada) || 0);
+      const novoValor = valorAntes + (parseFloat(valorPago) || 0);
+      fdb.collection('estoque').doc(id).update({ quantidade: novaQtd, valor: novoValor }).catch(err => reportError(`registrar compra de "${item.nome}"`, err));
+      return { ok: true, nome: item.nome, unidade: item.unidade, qtdAntes, novaQtd, valorAntes, novoValor };
     },
 
     // ----- Produtos -----
@@ -343,6 +401,24 @@ const DB = (() => {
       return fdb.collection('vendas').doc(id).update(patch).catch(err => reportError('atualizar venda', err));
     },
 
+    // ----- Combos -----
+    getCombos: () => visible(cache.combos).sort((a, b) => new Date(b.criadoEm) - new Date(a.criadoEm)),
+    addCombo(c) {
+      c.criadoEm = new Date().toISOString();
+      return fdb.collection('combos').add(c).catch(err => reportError('salvar combo', err));
+    },
+    updateCombo(id, patch) {
+      return fdb.collection('combos').doc(id).update(patch).catch(err => reportError('atualizar combo', err));
+    },
+    deleteComboWithUndo(id, label) {
+      pendingDelete[id] = true; notify();
+      const timer = setTimeout(() => {
+        fdb.collection('combos').doc(id).delete().catch(err => reportError('excluir combo', err));
+        delete pendingDelete[id];
+      }, 5000);
+      undoToast(`"${label}" excluído.`, () => { clearTimeout(timer); delete pendingDelete[id]; notify(); });
+    },
+
     // ----- Backup / Restore -----
     exportAll() {
       return {
@@ -350,8 +426,7 @@ const DB = (() => {
         estoque: cache.estoque,
         produtos: cache.produtos,
         vendas: cache.vendas,
-        extras: JSON.parse(localStorage.getItem('bs_extras') || '[]'),
-        combos: JSON.parse(localStorage.getItem('bs_combos') || '[]')
+        combos: cache.combos
       };
     },
     async importAll(data) {
@@ -365,8 +440,7 @@ const DB = (() => {
       await batchAdd('estoque', data.estoque);
       await batchAdd('produtos', data.produtos);
       await batchAdd('vendas', data.vendas);
-      if (data.extras) localStorage.setItem('bs_extras', JSON.stringify(data.extras));
-      if (data.combos) localStorage.setItem('bs_combos', JSON.stringify(data.combos));
+      await batchAdd('combos', data.combos);
     }
   };
 })();
@@ -576,7 +650,7 @@ const Nav = (() => {
 function refreshCurrentScreen(tab) {
   if (tab === 'entrada') { Entrada.render(); Estoque.render(); }
   if (tab === 'venda') PDV.render();
-  if (tab === 'produtos') { Criacao.render(); Config.renderProdutos(); }
+  if (tab === 'produtos') { Criacao.render(); Combos.render(); Config.renderProdutos(); }
   if (tab === 'financeiro') Financeiro.render();
   if (tab === 'historico') Historico.render();
   if (tab === 'comanda') Comanda.render();
@@ -677,6 +751,7 @@ const Entrada = (() => {
           <div class="li-sub">${fmtDateTime(item.criadoEm)}</div>
         </div>
         <div class="li-actions">
+          <button class="li-icon-btn compra" data-compra="${item.id}" title="Nova compra (reposição)">➕</button>
           <button class="li-icon-btn" data-edit="${item.id}">✏️</button>
           <button class="li-icon-btn danger" data-del="${item.id}" data-label="${item.nome}">🗑️</button>
         </div>`;
@@ -685,26 +760,98 @@ const Entrada = (() => {
     container.querySelectorAll('[data-del]').forEach(b => b.addEventListener('click', () => {
       DB.deleteEstoqueItemWithUndo(b.dataset.del, b.dataset.label);
     }));
-    container.querySelectorAll('[data-edit]').forEach(b => b.addEventListener('click', () => editItem(b.dataset.edit)));
+    container.querySelectorAll('[data-edit]').forEach(b => b.addEventListener('click', () => abrirEditEstoqueModal(b.dataset.edit)));
+    container.querySelectorAll('[data-compra]').forEach(b => b.addEventListener('click', () => abrirNovaCompraModal(b.dataset.compra)));
   }
 
-  function editItem(id) {
+  /* ---------- Modal: editar item do estoque (telinha completa) ---------- */
+  let editEstoqueId = null;
+
+  function abrirEditEstoqueModal(id) {
     const item = DB.getEstoque().find(i => i.id === id);
     if (!item) return;
-    const novoValor = prompt('Novo valor de compra (R$):', item.valor);
-    const novaQtd = prompt('Nova quantidade (' + item.unidade + '):', item.quantidade);
-    const patch = {};
-    if (novoValor !== null) patch.valor = parseFloat(novoValor) || item.valor;
-    if (novaQtd !== null) patch.quantidade = parseFloat(novaQtd) || item.quantidade;
+    editEstoqueId = id;
+    document.getElementById('edit-estoque-nome').textContent = item.nome;
+    document.getElementById('edit-estoque-valor').value = item.valor;
+    document.getElementById('edit-estoque-qtd').value = item.quantidade;
+    const tipo = item.tipo || 'Condimento';
+    document.querySelectorAll('#edit-estoque-tipo-row .chip').forEach(c => c.classList.toggle('active', c.dataset.tipo === tipo));
+    const catRow = document.getElementById('edit-estoque-cat-adicional-row');
     if (item.isAdicional) {
-      const catAtual = categoriaAdicional(item);
-      const novaCat = prompt('Categoria do adicional — digite "gratis" (até 2 por copo) ou "premium" (sempre cobra):', catAtual);
-      if (novaCat !== null && (novaCat.trim().toLowerCase() === 'gratis' || novaCat.trim().toLowerCase() === 'premium')) {
-        patch.categoriaAdicional = novaCat.trim().toLowerCase();
-      }
+      catRow.style.display = 'flex';
+      const cat = categoriaAdicional(item);
+      document.querySelectorAll('#edit-estoque-cat-adicional-row .chip').forEach(c => c.classList.toggle('active', c.dataset.catAdicional === cat));
+    } else {
+      catRow.style.display = 'none';
     }
-    DB.updateEstoqueItem(id, patch);
-    toast('Item atualizado.');
+    document.getElementById('editEstoqueModalOverlay').style.display = 'flex';
+  }
+
+  function fecharEditEstoqueModal() {
+    document.getElementById('editEstoqueModalOverlay').style.display = 'none';
+    editEstoqueId = null;
+  }
+
+  function salvarEditEstoque() {
+    if (!editEstoqueId) return;
+    const item = DB.getEstoque().find(i => i.id === editEstoqueId);
+    if (!item) return;
+    const valor = parseFloat(document.getElementById('edit-estoque-valor').value);
+    const qtd = parseFloat(document.getElementById('edit-estoque-qtd').value);
+    const tipoBtn = document.querySelector('#edit-estoque-tipo-row .chip.active');
+    const patch = {
+      valor: isNaN(valor) ? item.valor : valor,
+      quantidade: isNaN(qtd) ? item.quantidade : qtd,
+      tipo: tipoBtn ? tipoBtn.dataset.tipo : item.tipo
+    };
+    if (item.isAdicional) {
+      const catBtn = document.querySelector('#edit-estoque-cat-adicional-row .chip.active');
+      if (catBtn) patch.categoriaAdicional = catBtn.dataset.catAdicional;
+    }
+    DB.updateEstoqueItem(editEstoqueId, patch);
+    toast('Item atualizado ✅');
+    fecharEditEstoqueModal();
+  }
+
+  /* ---------- Modal: nova compra (reposição) ---------- */
+  let novaCompraId = null;
+
+  function abrirNovaCompraModal(id) {
+    const item = DB.getEstoque().find(i => i.id === id);
+    if (!item) return;
+    novaCompraId = id;
+    document.getElementById('nova-compra-nome').textContent = item.nome;
+    document.getElementById('nova-compra-atual').textContent = `Hoje: ${item.quantidade}${item.unidade} · ${brl(item.valor)}`;
+    document.getElementById('nova-compra-qtd').value = '';
+    document.getElementById('nova-compra-valor').value = '';
+    atualizarPreviewNovaCompra();
+    document.getElementById('novaCompraModalOverlay').style.display = 'flex';
+  }
+
+  function fecharNovaCompraModal() {
+    document.getElementById('novaCompraModalOverlay').style.display = 'none';
+    novaCompraId = null;
+  }
+
+  function atualizarPreviewNovaCompra() {
+    const item = DB.getEstoque().find(i => i.id === novaCompraId);
+    if (!item) return;
+    const qtdComprada = parseFloat(document.getElementById('nova-compra-qtd').value) || 0;
+    const valorPago = parseFloat(document.getElementById('nova-compra-valor').value) || 0;
+    const novaQtd = (parseFloat(item.quantidade) || 0) + qtdComprada;
+    const novoValor = (parseFloat(item.valor) || 0) + valorPago;
+    document.getElementById('nova-compra-preview').textContent = `Ficará: ${novaQtd}${item.unidade} · ${brl(novoValor)}`;
+  }
+
+  function confirmarNovaCompra() {
+    if (!novaCompraId) return;
+    const qtdComprada = parseFloat(document.getElementById('nova-compra-qtd').value);
+    const valorPago = parseFloat(document.getElementById('nova-compra-valor').value);
+    if (!qtdComprada || qtdComprada <= 0) { toast('Informe a quantidade comprada.'); return; }
+    if (isNaN(valorPago) || valorPago < 0) { toast('Informe o valor pago.'); return; }
+    DB.registrarCompra(novaCompraId, qtdComprada, valorPago);
+    toast('Compra registrada ✅');
+    fecharNovaCompraModal();
   }
 
   function init() {
@@ -727,6 +874,47 @@ const Entrada = (() => {
       selectedTipo = btn.dataset.tipo;
     });
     renderEmojiPicker();
+
+    /* ---- modal: editar item ---- */
+    document.getElementById('editEstoqueModalClose').addEventListener('click', fecharEditEstoqueModal);
+    document.getElementById('editEstoqueCancel').addEventListener('click', fecharEditEstoqueModal);
+    document.getElementById('editEstoqueSave').addEventListener('click', salvarEditEstoque);
+    document.getElementById('editEstoqueModalOverlay').addEventListener('click', e => {
+      if (e.target.id === 'editEstoqueModalOverlay') fecharEditEstoqueModal();
+    });
+    document.getElementById('edit-estoque-tipo-row').addEventListener('click', e => {
+      const btn = e.target.closest('.chip'); if (!btn) return;
+      document.querySelectorAll('#edit-estoque-tipo-row .chip').forEach(c => c.classList.remove('active'));
+      btn.classList.add('active');
+    });
+    document.getElementById('edit-estoque-cat-adicional-row').addEventListener('click', e => {
+      const btn = e.target.closest('.chip'); if (!btn) return;
+      document.querySelectorAll('#edit-estoque-cat-adicional-row .chip').forEach(c => c.classList.remove('active'));
+      btn.classList.add('active');
+    });
+
+    /* ---- modal: nova compra ---- */
+    document.getElementById('novaCompraModalClose').addEventListener('click', fecharNovaCompraModal);
+    document.getElementById('novaCompraCancel').addEventListener('click', fecharNovaCompraModal);
+    document.getElementById('novaCompraConfirm').addEventListener('click', confirmarNovaCompra);
+    document.getElementById('novaCompraModalOverlay').addEventListener('click', e => {
+      if (e.target.id === 'novaCompraModalOverlay') fecharNovaCompraModal();
+    });
+    document.getElementById('nova-compra-qtd').addEventListener('input', atualizarPreviewNovaCompra);
+    document.getElementById('nova-compra-valor').addEventListener('input', atualizarPreviewNovaCompra);
+
+    /* ---- card "Entrada de produtos" retrátil ---- */
+    const formBody = document.getElementById('ent-form-body');
+    const formChevron = document.getElementById('ent-form-chevron');
+    const aberto = localStorage.getItem('entFormAberto') === '1';
+    formBody.style.display = aberto ? 'block' : 'none';
+    formChevron.textContent = aberto ? '▴' : '▾';
+    document.getElementById('ent-form-toggle').addEventListener('click', () => {
+      const estaAberto = formBody.style.display !== 'none';
+      formBody.style.display = estaAberto ? 'none' : 'block';
+      formChevron.textContent = estaAberto ? '▾' : '▴';
+      localStorage.setItem('entFormAberto', estaAberto ? '0' : '1');
+    });
   }
 
   return { init, render };
@@ -740,11 +928,13 @@ const Criacao = (() => {
   function addTamanho() {
     const nomeInput = document.getElementById('cri-tam-nome');
     const precoInput = document.getElementById('cri-tam-preco');
+    const volumeInput = document.getElementById('cri-tam-volume');
     const label = nomeInput.value.trim();
     const preco = parseFloat(precoInput.value);
+    const volume = parseFloat(volumeInput.value) || 0;
     if (!label || !preco || preco <= 0) { toast('Informe o nome do tamanho e o preço.'); return; }
-    tamanhosNovos.push({ label, preco });
-    nomeInput.value = ''; precoInput.value = '';
+    tamanhosNovos.push({ label, preco, volume });
+    nomeInput.value = ''; precoInput.value = ''; volumeInput.value = '';
     renderTamanhosList();
     updateCostSummary();
   }
@@ -753,7 +943,7 @@ const Criacao = (() => {
     const container = document.getElementById('cri-tamanhos-list');
     container.innerHTML = tamanhosNovos.map((t, idx) => `
       <div class="recipe-row">
-        <span>${t.label} — ${brl(t.preco)}</span>
+        <span>${t.label}${t.volume ? ' (' + t.volume + ')' : ''} — ${brl(t.preco)}</span>
         <button data-idx="${idx}">✕</button>
       </div>`).join('') || '<div class="empty-note">Adicione ao menos um tamanho.</div>';
     container.querySelectorAll('button[data-idx]').forEach(b => b.addEventListener('click', () => {
@@ -811,6 +1001,7 @@ const Criacao = (() => {
     document.getElementById('cri-nome').value = '';
     document.getElementById('cri-tam-nome').value = '';
     document.getElementById('cri-tam-preco').value = '';
+    document.getElementById('cri-tam-volume').value = '';
     tamanhosNovos = [];
     renderTamanhosList();
     recipe = [];
@@ -881,11 +1072,109 @@ const Criacao = (() => {
   return { init, render, refreshIngredientOptions };
 })();
 
+/* ==================== MÓDULO 2B: CRIAR COMBO ==================== */
+const Combos = (() => {
+  let itens = [];
+
+  function refreshProdutoOptions() {
+    const sel = document.getElementById('combo-produto');
+    const produtos = DB.getProdutos();
+    sel.innerHTML = produtos.map(p => `<option value="${p.id}">${p.nome}</option>`).join('') || '<option value="">Crie copos prontos primeiro</option>';
+    refreshTamanhoOptions();
+  }
+
+  function refreshTamanhoOptions() {
+    const prodId = document.getElementById('combo-produto').value;
+    const sel = document.getElementById('combo-produto-tamanho');
+    const p = DB.getProdutos().find(x => x.id === prodId);
+    if (!p) { sel.innerHTML = ''; return; }
+    const tamanhos = getTamanhosProduto(p);
+    sel.innerHTML = tamanhos.map((t, i) => `<option value="${i}">${t.label} — ${brl(t.preco)}</option>`).join('');
+  }
+
+  function addItemProduto() {
+    const prodId = document.getElementById('combo-produto').value;
+    const p = DB.getProdutos().find(x => x.id === prodId);
+    if (!p) { toast('Cadastre copos prontos primeiro.'); return; }
+    const sizeIdx = parseInt(document.getElementById('combo-produto-tamanho').value) || 0;
+    const tamanhos = getTamanhosProduto(p);
+    const size = tamanhos[sizeIdx] || tamanhos[0];
+    const multi = tamanhos.length > 1;
+    itens.push({ tipo: 'produto', produtoId: p.id, sizeIdx, label: multi ? `${p.nome} (${size.label})` : p.nome, preco: size.preco });
+    renderItensList();
+    sugerirPreco();
+  }
+
+  function addItemTexto() {
+    const input = document.getElementById('combo-texto-nome');
+    const label = input.value.trim();
+    if (!label) { toast('Digite o nome do item.'); return; }
+    itens.push({ tipo: 'texto', label });
+    input.value = '';
+    renderItensList();
+  }
+
+  function renderItensList() {
+    const container = document.getElementById('combo-itens-list');
+    container.innerHTML = itens.map((it, idx) => `
+      <div class="recipe-row">
+        <span>${it.tipo === 'produto' ? '🥤' : '📝'} ${it.label}</span>
+        <button data-idx="${idx}">✕</button>
+      </div>`).join('') || '<div class="empty-note">Adicione itens ao combo.</div>';
+    container.querySelectorAll('button[data-idx]').forEach(b => b.addEventListener('click', () => {
+      itens.splice(parseInt(b.dataset.idx), 1);
+      renderItensList();
+      sugerirPreco();
+    }));
+  }
+
+  function sugerirPreco() {
+    const el = document.getElementById('combo-sugestao');
+    const temProduto = itens.some(it => it.tipo === 'produto');
+    if (!temProduto) { el.textContent = ''; return; }
+    const soma = itens.reduce((s, it) => s + (it.preco || 0), 0);
+    el.textContent = `💡 Soma dos copos incluídos: ${brl(soma)} — ajuste o preço final abaixo como quiser.`;
+  }
+
+  function clearForm() {
+    document.getElementById('combo-nome').value = '';
+    document.getElementById('combo-preco').value = '';
+    document.getElementById('combo-texto-nome').value = '';
+    document.getElementById('combo-sugestao').textContent = '';
+    itens = [];
+    renderItensList();
+  }
+
+  function finalize() {
+    const nome = document.getElementById('combo-nome').value.trim();
+    const preco = parseFloat(document.getElementById('combo-preco').value);
+    if (!nome) { toast('Informe o nome do combo.'); return; }
+    if (!itens.length) { toast('Adicione ao menos um item ao combo.'); return; }
+    if (!preco || preco <= 0) { toast('Informe o preço final de venda do combo.'); return; }
+    const { composicao, custo } = montarComposicaoCombo(itens);
+    DB.addCombo({ nome, preco, itens: itens.slice(), composicao, custo });
+    clearForm();
+    toast('Combo criado e disponível no PDV ✅');
+  }
+
+  function init() {
+    document.getElementById('combo-produto').addEventListener('change', refreshTamanhoOptions);
+    document.getElementById('combo-produto-add').addEventListener('click', addItemProduto);
+    document.getElementById('combo-texto-add').addEventListener('click', addItemTexto);
+    document.getElementById('combo-add').addEventListener('click', finalize);
+    renderItensList();
+  }
+
+  function render() { refreshProdutoOptions(); }
+
+  return { init, render };
+})();
+
 /* ==================== MÓDULO 3: PDV (VENDA) ==================== */
 /* ==================== MÓDULO 3: PDV (VENDA) — v3 ==================== */
 const PDV = (() => {
   let order = [];              // lista única (antes: sacola + comanda)
-  let currentCat = 'preparado'; // 'preparado' | 'criar' | 'produtos'
+  let currentCat = 'preparado'; // 'preparado' | 'combo' | 'criar' | 'produtos'
   let payment = 'Dinheiro';
   let tipoEntrega = 'retirada';
   let entregaLocalizacao = null; // {lat,lng}
@@ -953,6 +1242,32 @@ const PDV = (() => {
           e.stopPropagation();
           pulseBtn(btn);
           addPreparado(p, selectedSizeIdx[p.id] || 0);
+        });
+        grid.appendChild(btn);
+      });
+      return;
+    }
+
+    if (currentCat === 'combo') {
+      adminRow.style.display = 'none';
+      const combos = DB.getCombos();
+      if (!combos.length) { grid.innerHTML = '<div class="empty-note">Nenhum combo criado ainda. Crie em "Criar Combo".</div>'; return; }
+      combos.forEach(c => {
+        const inOrder = order.find(o => o.refId === c.id && o.tipo === 'combo');
+        const descricao = (c.itens || []).map(it => it.label).join(' + ');
+        const btn = document.createElement('div');
+        btn.className = 'pdv-prod-btn pdv-prod-sized';
+        btn.innerHTML = `
+          ${c.foto ? `<img class="photo-thumb" src="${c.foto}">` : ''}
+          <span>🍱 ${c.nome}</span>
+          <span class="combo-itens-mini">${descricao}</span>
+          <span class="preco-dinamico">${brl(c.preco)}</span>
+          ${inOrder ? `<span class="qty-badge">x${inOrder.qtd}</span>` : ''}
+          <button type="button" class="btn-add-sized" data-add-combo="${c.id}">Adicionar</button>`;
+        btn.querySelector('[data-add-combo]').addEventListener('click', (e) => {
+          e.stopPropagation();
+          pulseBtn(btn);
+          addCombo(c);
         });
         grid.appendChild(btn);
       });
@@ -1093,6 +1408,7 @@ const PDV = (() => {
     const multi = tamanhos.length > 1;
     const refId = p.id + '::' + sizeIdx;
     const nomeFormatado = multi ? `${p.nome} (${size.label})` : p.nome;
+    const razao = razaoVolumeTamanho(tamanhos, sizeIdx);
     const existing = order.find(o => o.refId === refId && o.tipo === 'preparado');
     if (existing) {
       existing.qtd++; selectedOrderIndex = order.indexOf(existing);
@@ -1100,8 +1416,26 @@ const PDV = (() => {
     } else {
       const obsPrevia = document.getElementById('pdv-obs').value.trim();
       order.push({
-        refId, tipo: 'preparado', nome: nomeFormatado, preco: size.preco, qtd: 1, obs: obsPrevia, custo: p.custo || 0,
-        composicao: (p.receita || []).map(r => ({ estoqueId: r.estoqueId, porcaoQtd: r.qtd }))
+        refId, tipo: 'preparado', nome: nomeFormatado, preco: size.preco, qtd: 1, obs: obsPrevia, custo: (p.custo || 0) * razao,
+        composicao: (p.receita || []).map(r => ({ estoqueId: r.estoqueId, porcaoQtd: r.qtd * razao }))
+      });
+      selectedOrderIndex = order.length - 1;
+      document.getElementById('pdv-obs').value = '';
+    }
+    lastAddedIndex = selectedOrderIndex;
+    renderAll();
+  }
+
+  function addCombo(c) {
+    const existing = order.find(o => o.refId === c.id && o.tipo === 'combo');
+    if (existing) {
+      existing.qtd++; selectedOrderIndex = order.indexOf(existing);
+      syncObsBox();
+    } else {
+      const obsPrevia = document.getElementById('pdv-obs').value.trim();
+      order.push({
+        refId: c.id, tipo: 'combo', nome: '🍱 ' + c.nome, preco: c.preco, qtd: 1, obs: obsPrevia, custo: c.custo || 0,
+        composicao: c.composicao || []
       });
       selectedOrderIndex = order.length - 1;
       document.getElementById('pdv-obs').value = '';
@@ -2163,10 +2497,11 @@ const Config = (() => {
 
   /* ---------- Fotos dos produtos (compactadas, salvas como base64 no Firestore) ---------- */
   function listaFotoAlvos() {
-    // junta "copo preparado" (produtos) + "produtos avulsos" numa lista só, com origem marcada
+    // junta "copo preparado" (produtos) + "produtos avulsos" + "combos" numa lista só, com origem marcada
     const preparados = DB.getProdutos().map(p => ({ id: p.id, nome: p.nome, foto: p.foto, origem: 'produtos' }));
     const avulsos = ProdutosAvulsos.cache.map(a => ({ id: a.id, nome: a.nome, foto: a.foto, origem: 'produtosAvulsos' }));
-    return [...preparados, ...avulsos];
+    const combos = DB.getCombos().map(c => ({ id: c.id, nome: '🍱 ' + c.nome, foto: c.foto, origem: 'combos' }));
+    return [...preparados, ...avulsos, ...combos];
   }
 
   function renderFotoSelect() {
@@ -2197,47 +2532,111 @@ const Config = (() => {
   function salvarFoto(origem, id, base64) {
     if (origem === 'produtos') DB.updateProduto(id, { foto: base64 });
     else if (origem === 'produtosAvulsos') ProdutosAvulsos.updateFoto(id, base64);
+    else if (origem === 'combos') DB.updateCombo(id, { foto: base64 });
     render();
   }
 
-  function comprimirImagem(file) {
-    return new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = (e) => {
-        const img = new Image();
-        img.onload = () => {
-          const MAX = 720;
-          let { width, height } = img;
-          if (width > height && width > MAX) { height *= MAX / width; width = MAX; }
-          else if (height > MAX) { width *= MAX / height; height = MAX; }
-          const canvas = document.createElement('canvas');
-          canvas.width = width; canvas.height = height;
-          const ctx = canvas.getContext('2d');
-          ctx.imageSmoothingEnabled = true;
-          ctx.imageSmoothingQuality = 'high';
-          ctx.drawImage(img, 0, 0, width, height);
-          resolve(canvas.toDataURL('image/jpeg', 0.9));
-        };
-        img.onerror = reject;
-        img.src = e.target.result;
-      };
-      reader.onerror = reject;
-      reader.readAsDataURL(file);
-    });
+  /* ---------- Ajuste/recorte de foto antes de enviar ---------- */
+  const CROP_OUT = 720; // tamanho final (px) do quadrado exportado
+  let cropNaturalW = 0, cropNaturalH = 0, cropBaseScale = 1, cropZoom = 1, cropOffX = 0, cropOffY = 0;
+  let cropDragging = false, cropDragStartX = 0, cropDragStartY = 0, cropStartOffX = 0, cropStartOffY = 0;
+
+  function avisarSeFotoGrande(file) {
+    const MB = file.size / (1024 * 1024);
+    if (MB > 8) {
+      toast(`📸 Essa foto é bem grande (${MB.toFixed(1)}MB) — vamos reduzir ela automaticamente para caber no cardápio.`);
+    }
   }
 
-  async function uploadFoto(file) {
+  function abrirFotoCropModal(file) {
+    avisarSeFotoGrande(file);
+    const reader = new FileReader();
+    reader.onload = (e) => {
+      const img = document.getElementById('fotoCropImg');
+      img.onload = () => {
+        cropNaturalW = img.naturalWidth; cropNaturalH = img.naturalHeight;
+        const stage = document.getElementById('fotoCropStage');
+        const frame = stage.clientWidth || 280;
+        cropBaseScale = Math.max(frame / cropNaturalW, frame / cropNaturalH);
+        cropZoom = 1;
+        cropOffX = (frame - cropNaturalW * cropBaseScale) / 2;
+        cropOffY = (frame - cropNaturalH * cropBaseScale) / 2;
+        document.getElementById('fotoCropZoom').value = 100;
+        aplicarTransformCrop();
+      };
+      img.src = e.target.result;
+      document.getElementById('fotoCropModalOverlay').style.display = 'flex';
+    };
+    reader.readAsDataURL(file);
+  }
+
+  function fecharFotoCropModal() {
+    document.getElementById('fotoCropModalOverlay').style.display = 'none';
+    document.getElementById('fotoCropImg').src = '';
+  }
+
+  function clampCropOffset() {
+    const stage = document.getElementById('fotoCropStage');
+    const frame = stage.clientWidth || 280;
+    const dispW = cropNaturalW * cropBaseScale * cropZoom;
+    const dispH = cropNaturalH * cropBaseScale * cropZoom;
+    const minX = frame - dispW, minY = frame - dispH;
+    cropOffX = Math.min(0, Math.max(minX, cropOffX));
+    cropOffY = Math.min(0, Math.max(minY, cropOffY));
+  }
+
+  function aplicarTransformCrop() {
+    clampCropOffset();
+    const img = document.getElementById('fotoCropImg');
+    const scale = cropBaseScale * cropZoom;
+    img.style.width = (cropNaturalW * scale) + 'px';
+    img.style.height = (cropNaturalH * scale) + 'px';
+    img.style.transform = `translate(${cropOffX}px, ${cropOffY}px)`;
+  }
+
+  function initCropDragHandlers() {
+    const stage = document.getElementById('fotoCropStage');
+    const onDown = (x, y) => {
+      cropDragging = true;
+      cropDragStartX = x; cropDragStartY = y;
+      cropStartOffX = cropOffX; cropStartOffY = cropOffY;
+      stage.classList.add('dragging');
+    };
+    const onMove = (x, y) => {
+      if (!cropDragging) return;
+      cropOffX = cropStartOffX + (x - cropDragStartX);
+      cropOffY = cropStartOffY + (y - cropDragStartY);
+      aplicarTransformCrop();
+    };
+    const onUp = () => { cropDragging = false; stage.classList.remove('dragging'); };
+
+    stage.addEventListener('pointerdown', e => { e.preventDefault(); onDown(e.clientX, e.clientY); });
+    window.addEventListener('pointermove', e => onMove(e.clientX, e.clientY));
+    window.addEventListener('pointerup', onUp);
+  }
+
+  function confirmarCropFoto() {
     const alvo = document.getElementById('cfg-foto-produto').value;
     if (!alvo) { toast('Escolha um produto primeiro.'); return; }
     const [origem, id] = alvo.split(':');
-    try {
-      const base64 = await comprimirImagem(file);
-      if (base64.length > 900000) { toast('Imagem ainda muito grande, tente outra foto.'); return; }
-      salvarFoto(origem, id, base64);
-      toast('Foto salva ✅');
-    } catch (e) {
-      toast('Não foi possível processar essa imagem.');
-    }
+    const stage = document.getElementById('fotoCropStage');
+    const frame = stage.clientWidth || 280;
+    const scale = cropBaseScale * cropZoom;
+    // porção visível da imagem original (em px da imagem natural) dentro do quadro
+    const sx = (-cropOffX) / scale;
+    const sy = (-cropOffY) / scale;
+    const sSize = frame / scale;
+    const canvas = document.createElement('canvas');
+    canvas.width = CROP_OUT; canvas.height = CROP_OUT;
+    const ctx = canvas.getContext('2d');
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(document.getElementById('fotoCropImg'), sx, sy, sSize, sSize, 0, 0, CROP_OUT, CROP_OUT);
+    const base64 = canvas.toDataURL('image/jpeg', 0.9);
+    if (base64.length > 900000) { toast('Imagem ainda muito grande, tente outra foto.'); return; }
+    salvarFoto(origem, id, base64);
+    toast('Foto salva ✅');
+    fecharFotoCropModal();
   }
 
   function renderCoposList() {
@@ -2279,6 +2678,7 @@ const Config = (() => {
     document.getElementById('edit-copo-nome').value = p.nome;
     document.getElementById('edit-copo-tam-nome').value = '';
     document.getElementById('edit-copo-tam-preco').value = '';
+    document.getElementById('edit-copo-tam-volume').value = '';
     renderEditCopoTamanhosList();
     document.getElementById('editCopoModalOverlay').style.display = 'flex';
   }
@@ -2292,7 +2692,7 @@ const Config = (() => {
     const container = document.getElementById('edit-copo-tamanhos-list');
     container.innerHTML = editCopoTamanhos.map((t, idx) => `
       <div class="recipe-row">
-        <span>${t.label} — ${brl(t.preco)}</span>
+        <span data-vol-idx="${idx}" style="cursor:pointer;" title="Clique para editar o volume">${t.label}${t.volume ? ' (' + t.volume + ')' : ' · sem volume'} — ${brl(t.preco)}</span>
         <button data-idx="${idx}">✕</button>
       </div>`).join('') || '<div class="empty-note">Adicione ao menos um tamanho.</div>';
     container.querySelectorAll('button[data-idx]').forEach(b => b.addEventListener('click', () => {
@@ -2300,16 +2700,27 @@ const Config = (() => {
       editCopoTamanhos.splice(parseInt(b.dataset.idx), 1);
       renderEditCopoTamanhosList();
     }));
+    container.querySelectorAll('span[data-vol-idx]').forEach(s => s.addEventListener('click', () => {
+      const idx = parseInt(s.dataset.volIdx);
+      const atual = editCopoTamanhos[idx].volume || '';
+      const novo = prompt('Volume deste tamanho (use a mesma unidade em todos os tamanhos do produto, ex: 500 para 500ml):', atual);
+      if (novo === null) return;
+      const v = parseFloat(novo);
+      editCopoTamanhos[idx].volume = isNaN(v) ? 0 : v;
+      renderEditCopoTamanhosList();
+    }));
   }
 
   function addEditCopoTamanho() {
     const nomeInput = document.getElementById('edit-copo-tam-nome');
     const precoInput = document.getElementById('edit-copo-tam-preco');
+    const volumeInput = document.getElementById('edit-copo-tam-volume');
     const label = nomeInput.value.trim();
     const preco = parseFloat(precoInput.value);
+    const volume = parseFloat(volumeInput.value) || 0;
     if (!label || !preco || preco <= 0) { toast('Informe o nome do tamanho e o preço.'); return; }
-    editCopoTamanhos.push({ label, preco });
-    nomeInput.value = ''; precoInput.value = '';
+    editCopoTamanhos.push({ label, preco, volume });
+    nomeInput.value = ''; precoInput.value = ''; volumeInput.value = '';
     renderEditCopoTamanhosList();
   }
 
@@ -2326,6 +2737,118 @@ const Config = (() => {
     });
     toast('Copo atualizado ✅');
     fecharEditCopoModal();
+  }
+
+  /* ---------- Gerenciar Combos ---------- */
+  function renderCombosList() {
+    const container = document.getElementById('cfg-combos-list');
+    const combos = DB.getCombos();
+    container.innerHTML = '';
+    if (!combos.length) { container.innerHTML = '<div class="empty-note">Nenhum combo criado ainda.</div>'; return; }
+    combos.forEach(c => {
+      const descricao = (c.itens || []).map(it => it.label).join(' + ');
+      const row = document.createElement('div');
+      row.className = 'list-item';
+      row.innerHTML = `
+        <div>
+          <div class="li-main">🍱 ${c.nome} — ${brl(c.preco)}</div>
+          <div class="li-sub">${descricao}</div>
+        </div>
+        <div class="li-actions">
+          <button class="li-icon-btn" data-edit-combo="${c.id}">✏️</button>
+          <button class="li-icon-btn danger" data-del-combo="${c.id}" data-label="${c.nome}">🗑️</button>
+        </div>`;
+      container.appendChild(row);
+    });
+    container.querySelectorAll('[data-edit-combo]').forEach(b => b.addEventListener('click', () => abrirEditComboModal(b.dataset.editCombo)));
+    container.querySelectorAll('[data-del-combo]').forEach(b => b.addEventListener('click', () => {
+      DB.deleteComboWithUndo(b.dataset.delCombo, b.dataset.label);
+    }));
+  }
+
+  /* ---------- Modal: editar combo ---------- */
+  let editComboId = null;
+  let editComboItens = [];
+
+  function refreshEditComboProdutoOptions() {
+    const sel = document.getElementById('edit-combo-produto');
+    const produtos = DB.getProdutos();
+    sel.innerHTML = produtos.map(p => `<option value="${p.id}">${p.nome}</option>`).join('') || '<option value="">Crie copos prontos primeiro</option>';
+    refreshEditComboTamanhoOptions();
+  }
+
+  function refreshEditComboTamanhoOptions() {
+    const prodId = document.getElementById('edit-combo-produto').value;
+    const sel = document.getElementById('edit-combo-produto-tamanho');
+    const p = DB.getProdutos().find(x => x.id === prodId);
+    if (!p) { sel.innerHTML = ''; return; }
+    const tamanhos = getTamanhosProduto(p);
+    sel.innerHTML = tamanhos.map((t, i) => `<option value="${i}">${t.label} — ${brl(t.preco)}</option>`).join('');
+  }
+
+  function abrirEditComboModal(id) {
+    const c = DB.getCombos().find(x => x.id === id);
+    if (!c) return;
+    editComboId = id;
+    editComboItens = (c.itens || []).map(it => ({ ...it }));
+    document.getElementById('edit-combo-nome').value = c.nome;
+    document.getElementById('edit-combo-preco').value = c.preco;
+    document.getElementById('edit-combo-texto-nome').value = '';
+    refreshEditComboProdutoOptions();
+    renderEditComboItensList();
+    document.getElementById('editComboModalOverlay').style.display = 'flex';
+  }
+
+  function fecharEditComboModal() {
+    document.getElementById('editComboModalOverlay').style.display = 'none';
+    editComboId = null;
+  }
+
+  function renderEditComboItensList() {
+    const container = document.getElementById('edit-combo-itens-list');
+    container.innerHTML = editComboItens.map((it, idx) => `
+      <div class="recipe-row">
+        <span>${it.tipo === 'produto' ? '🥤' : '📝'} ${it.label}</span>
+        <button data-idx="${idx}">✕</button>
+      </div>`).join('') || '<div class="empty-note">Adicione ao menos um item.</div>';
+    container.querySelectorAll('button[data-idx]').forEach(b => b.addEventListener('click', () => {
+      editComboItens.splice(parseInt(b.dataset.idx), 1);
+      renderEditComboItensList();
+    }));
+  }
+
+  function addEditComboItemProduto() {
+    const prodId = document.getElementById('edit-combo-produto').value;
+    const p = DB.getProdutos().find(x => x.id === prodId);
+    if (!p) { toast('Cadastre copos prontos primeiro.'); return; }
+    const sizeIdx = parseInt(document.getElementById('edit-combo-produto-tamanho').value) || 0;
+    const tamanhos = getTamanhosProduto(p);
+    const size = tamanhos[sizeIdx] || tamanhos[0];
+    const multi = tamanhos.length > 1;
+    editComboItens.push({ tipo: 'produto', produtoId: p.id, sizeIdx, label: multi ? `${p.nome} (${size.label})` : p.nome, preco: size.preco });
+    renderEditComboItensList();
+  }
+
+  function addEditComboItemTexto() {
+    const input = document.getElementById('edit-combo-texto-nome');
+    const label = input.value.trim();
+    if (!label) { toast('Digite o nome do item.'); return; }
+    editComboItens.push({ tipo: 'texto', label });
+    input.value = '';
+    renderEditComboItensList();
+  }
+
+  function salvarEditCombo() {
+    if (!editComboId) return;
+    const nome = document.getElementById('edit-combo-nome').value.trim();
+    const preco = parseFloat(document.getElementById('edit-combo-preco').value);
+    if (!nome) { toast('Informe o nome do combo.'); return; }
+    if (!editComboItens.length) { toast('Adicione ao menos um item ao combo.'); return; }
+    if (!preco || preco <= 0) { toast('Informe o preço final de venda do combo.'); return; }
+    const { composicao, custo } = montarComposicaoCombo(editComboItens);
+    DB.updateCombo(editComboId, { nome, preco, itens: editComboItens.slice(), composicao, custo });
+    toast('Combo atualizado ✅');
+    fecharEditComboModal();
   }
 
   function renderAvulsosList() {
@@ -2374,6 +2897,7 @@ const Config = (() => {
     renderFotoSelect();
     renderFotoList();
     renderCoposList();
+    renderCombosList();
     renderAvulsosList();
   }
 
@@ -2490,11 +3014,25 @@ const Config = (() => {
     });
     document.getElementById('cfg-pix-save').addEventListener('click', savePix);
     document.getElementById('cfg-telefone-loja-save').addEventListener('click', saveTelefoneLoja);
-    document.getElementById('cfg-foto-upload').addEventListener('click', () => document.getElementById('cfg-foto-file').click());
+    document.getElementById('cfg-foto-upload').addEventListener('click', () => {
+      if (!document.getElementById('cfg-foto-produto').value) { toast('Escolha um produto primeiro.'); return; }
+      document.getElementById('cfg-foto-file').click();
+    });
     document.getElementById('cfg-foto-file').addEventListener('change', e => {
-      if (e.target.files[0]) uploadFoto(e.target.files[0]);
+      if (e.target.files[0]) abrirFotoCropModal(e.target.files[0]);
       e.target.value = '';
     });
+    document.getElementById('fotoCropModalClose').addEventListener('click', fecharFotoCropModal);
+    document.getElementById('fotoCropCancel').addEventListener('click', fecharFotoCropModal);
+    document.getElementById('fotoCropModalOverlay').addEventListener('click', e => {
+      if (e.target.id === 'fotoCropModalOverlay') fecharFotoCropModal();
+    });
+    document.getElementById('fotoCropConfirm').addEventListener('click', confirmarCropFoto);
+    document.getElementById('fotoCropZoom').addEventListener('input', e => {
+      cropZoom = (parseFloat(e.target.value) || 100) / 100;
+      aplicarTransformCrop();
+    });
+    initCropDragHandlers();
     document.getElementById('cfg-copy-link').addEventListener('click', () => {
       const link = document.getElementById('cfg-cliente-link').textContent;
       navigator.clipboard.writeText(link).then(() => toast('Link copiado ✅')).catch(() => toast('Não foi possível copiar.'));
@@ -2508,6 +3046,14 @@ const Config = (() => {
     });
     document.getElementById('edit-copo-tam-add').addEventListener('click', addEditCopoTamanho);
     document.getElementById('edit-copo-save').addEventListener('click', salvarEditCopo);
+    document.getElementById('editComboModalClose').addEventListener('click', fecharEditComboModal);
+    document.getElementById('editComboModalOverlay').addEventListener('click', e => {
+      if (e.target.id === 'editComboModalOverlay') fecharEditComboModal();
+    });
+    document.getElementById('edit-combo-produto').addEventListener('change', refreshEditComboTamanhoOptions);
+    document.getElementById('edit-combo-produto-add').addEventListener('click', addEditComboItemProduto);
+    document.getElementById('edit-combo-texto-add').addEventListener('click', addEditComboItemTexto);
+    document.getElementById('edit-combo-save').addEventListener('click', salvarEditCombo);
   }
 
   return { init, renderProdutos, renderLoja };
@@ -2590,6 +3136,7 @@ document.addEventListener('DOMContentLoaded', () => {
   Nav.init();
   Entrada.init();
   Criacao.init();
+  Combos.init();
   PDV.init();
   Estoque.init();
   Financeiro.init();

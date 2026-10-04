@@ -448,7 +448,7 @@ const state = {
   tipoEntrega: 'retirada', bairro: '', rua: '', complemento: '', entregaLoc: null, numeroPedido: null, ultimaTaxa: 0,
   precisaTroco: null, trocoPara: null, pedidoClienteId: null
 };
-const data = { produtos: [], avulsos: [], adicionais: [], config: { tamanhos: [
+const data = { produtos: [], avulsos: [], adicionais: [], combos: [], config: { tamanhos: [
   { key: '330ml', label: '330ml', preco: 15.90 },
   { key: '550ml', label: '550ml', preco: 19.20 },
   { key: '770ml', label: '770ml', preco: 26.90 }
@@ -463,6 +463,17 @@ function brl(v) { return (v || 0).toLocaleString('pt-BR', { style: 'currency', c
 function getTamanhosProduto(p) {
   if (Array.isArray(p.tamanhos) && p.tamanhos.length) return p.tamanhos;
   return [{ label: p.tamanho || 'Único', preco: p.preco || 0 }];
+}
+
+/* Mesma regra do painel de gestão: escala custo/consumo de estoque pela
+   proporção de volume entre o tamanho vendido e o 1º tamanho (referência). */
+function razaoVolumeTamanho(tamanhos, sizeIdx) {
+  const base = tamanhos[0];
+  const size = tamanhos[sizeIdx] || base;
+  const volBase = parseFloat(base && base.volume) || 0;
+  const volSize = parseFloat(size && size.volume) || 0;
+  if (volBase > 0 && volSize > 0) return volSize / volBase;
+  return 1;
 }
 
 /* ==================== ADICIONAIS: GRÁTIS x PREMIUM ====================
@@ -544,16 +555,18 @@ Promise.all([
   fdb.collection('produtos').get(),
   fdb.collection('produtosAvulsos').get(),
   fdb.collection('estoque').get(),
-  fdb.collection('config').doc('geral').get()
-]).then(([produtosSnap, avulsosSnap, estoqueSnap, configSnap]) => {
+  fdb.collection('config').doc('geral').get(),
+  fdb.collection('combos').get()
+]).then(([produtosSnap, avulsosSnap, estoqueSnap, configSnap, combosSnap]) => {
   data.produtos = produtosSnap.docs.map(d => ({ id: d.id, ...d.data() }));
   data.avulsos = avulsosSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+  data.combos = combosSnap.docs.map(d => ({ id: d.id, ...d.data() }));
   const estoque = estoqueSnap.docs.map(d => ({ id: d.id, ...d.data() }));
   data.adicionais = estoque.filter(i => i.isAdicional);
   data.estoqueAll = estoque;
   if (configSnap.exists) data.config = { ...data.config, ...configSnap.data() };
   if (!data.config.tamanhos || !data.config.tamanhos.length) {
-    data.config.tamanhos = [{ key:'300ml', label:'300ml', preco:15 }, { key:'500ml', label:'500ml', preco:20 }, { key:'700ml', label:'700ml', preco:25 }];
+    data.config.tamanhos = [{ key:'330ml', label:'330ml', preco:15.90 }, { key:'550ml', label:'550ml', preco:19.20 }, { key:'770ml', label:'770ml', preco:26.90 }];
   }
   render();
   retomarTrackerSeExistir();
@@ -760,11 +773,12 @@ function addPreparado(p, sizeIdx) {
   const multi = tamanhos.length > 1;
   const refId = p.id + '::' + sizeIdx;
   const nomeFormatado = multi ? `${p.nome} (${size.label})` : p.nome;
+  const razao = razaoVolumeTamanho(tamanhos, sizeIdx);
   const existing = state.cart.find(c => c.refId === refId && c.tipo === 'preparado');
   if (existing) existing.qtd++;
   else state.cart.push({
-    refId, tipo: 'preparado', nome: nomeFormatado, preco: size.preco, qtd: 1, obs: '', custo: p.custo || 0,
-    composicao: (p.receita || []).map(r => ({ estoqueId: r.estoqueId, porcaoQtd: r.qtd }))
+    refId, tipo: 'preparado', nome: nomeFormatado, preco: size.preco, qtd: 1, obs: '', custo: (p.custo || 0) * razao,
+    composicao: (p.receita || []).map(r => ({ estoqueId: r.estoqueId, porcaoQtd: r.qtd * razao }))
   });
   render();
 }
@@ -775,6 +789,16 @@ function addAvulso(a) {
   else state.cart.push({
     refId: a.id, tipo: 'produto-avulso', nome: a.nome, preco: a.preco, qtd: 1, obs: '', custo: a.custoUnit || 0,
     composicao: [{ estoqueId: a.estoqueId, porcaoQtd: 1 }]
+  });
+  render();
+}
+
+function addCombo(c) {
+  const existing = state.cart.find(cc => cc.refId === c.id && cc.tipo === 'combo');
+  if (existing) existing.qtd++;
+  else state.cart.push({
+    refId: c.id, tipo: 'combo', nome: '🍱 ' + c.nome, preco: c.preco, qtd: 1, obs: '', custo: c.custo || 0,
+    composicao: c.composicao || []
   });
   render();
 }
@@ -833,6 +857,7 @@ function render() {
       </div>
       <div class="cat-row anim-in" id="catRow" style="animation-delay:.1s">
         <button class="cat-pill ripple ${state.cat === 'preparado' ? 'active' : ''}" data-cat="preparado">🧋 Copos prontos</button>
+        <button class="cat-pill ripple ${state.cat === 'combo' ? 'active' : ''}" data-cat="combo">🍱 Combo</button>
         <button class="cat-pill ripple ${state.cat === 'criar' ? 'active' : ''}" data-cat="criar">🥣 Nesse Eu Que Mando</button>
         <button class="cat-pill ripple ${state.cat === 'produtos' ? 'active' : ''}" data-cat="produtos">🥤 Produtos</button>
       </div>
@@ -1129,6 +1154,30 @@ function renderMenuArea() {
         e.stopPropagation();
         addPreparado(p, state.selectedSizes[p.id] || 0);
       });
+      area.appendChild(card);
+    });
+  }
+
+  if (state.cat === 'combo') {
+    area.innerHTML = '';
+    const list = data.combos.filter(c => matchesSearch(c.nome));
+    if (!list.length) { area.innerHTML = `<div class="empty-note">${data.combos.length ? '🔍 Nada encontrado.' : 'Nenhum combo disponível no momento.'}</div>`; return; }
+    list.forEach((c, i) => {
+      const inCart = state.cart.find(cc => cc.refId === c.id && cc.tipo === 'combo');
+      const descricao = (c.itens || []).map(it => it.label).join(' + ');
+      const card = document.createElement('div');
+      card.className = 'product-card ripple anim-in';
+      card.style.animationDelay = (i * 0.05) + 's';
+      card.innerHTML = `
+        <div class="media">${c.foto ? `<img src="${c.foto}">` : `🍱`}
+          ${inCart ? `<span class="qty-float">×${inCart.qtd}</span>` : ''}
+        </div>
+        <div class="body">
+          <div class="nome">${c.nome}</div>
+          <div class="desc">${descricao}</div>
+          <div class="foot"><span class="preco">${brl(c.preco)}</span><button class="add-btn">Adicionar</button></div>
+        </div>`;
+      card.addEventListener('click', () => addCombo(c));
       area.appendChild(card);
     });
   }
