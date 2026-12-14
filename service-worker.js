@@ -5,11 +5,12 @@
    antigos e novos fiquem misturados em cache (bug de "versões trocadas").
    Recursos externos (Firebase, jsPDF via CDN) passam direto pela rede. */
 
-const CACHE_NAME = 'bs-acaiteria-v33';
+const CACHE_NAME = 'bs-acaiteria-v34';
 const APP_SHELL = [
   './',
   './index.html',
   './painel.html',
+  './cliente.html',
   './cliente.html',
   './style.css',
   './tema.css',

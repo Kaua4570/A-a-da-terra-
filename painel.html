@@ -279,7 +279,7 @@ $('#pad').addEventListener('click',e=>{const b=e.target.closest('[data-k]');if(!
 function login(u){me=u;pinBuf='';dots();$('#login').style.display='none';$('#panel').classList.add('on');$('#who').textContent=u.nome+' · '+({dono:'Dono',atendente:'Atendente',entregador:'Entregador',cozinha:'Cozinha'}[u.role]||u.role);
   try{localStorage.setItem('bs_painel_user',JSON.stringify({id:u.id}));}catch(e){}
   soundOn=true;unlockAudio();buildNav();go(TABS_FOR(u.role)[0][0]);syncAlert();onData('init');}
-const TABS_ALL={pedidos:['Pedidos',I.pedidos],balcao:['Balcão',I.balcao],cozinha:['Cozinha',I.cozinha],entregas:['Entregas',I.moto],relatorio:['Relatório',I.chart],estoque:['Estoque',I.box],ajustes:['Ajustes',I.gear]};
+const TABS_ALL={pedidos:['Pedidos',I.pedidos],balcao:['Balcão',I.balcao],cozinha:['Cozinha',I.cozinha],entregas:['Entregas',I.moto],relatorio:['Relatório',I.chart],estoque:['Cardápio',I.box],ajustes:['Ajustes',I.gear]};
 const TABS_FOR=r=>({dono:['pedidos','balcao','cozinha','entregas','relatorio','estoque','ajustes'],atendente:['pedidos','balcao','cozinha','entregas'],cozinha:['cozinha'],entregador:['entregas']}[r]||['pedidos']).map(k=>[k,...TABS_ALL[k]]);
 function buildNav(){const t=TABS_FOR(me.role);$('#nav').style.setProperty('--n',t.length);$('#nav').innerHTML=t.map(([k,l,ic])=>`<button type="button" data-t="${k}" aria-current="${tab===k}">${ic}<span>${l}</span><b class="dot" data-d="${k}" hidden></b></button>`).join('');}
 $('#nav').addEventListener('click',e=>{const b=e.target.closest('[data-t]');if(b)go(b.dataset.t);});
@@ -336,9 +336,9 @@ function imprimir(o){
 function alertCount(){return allOrders().filter(o=>col(o)==='novo').length;}
 
 /* ===== render ===== */
-let colSel='novo',relPer='hoje',estSub='estoque';
+let colSel='novo',relPer='hoje',estSub='produtos';
 const editing=()=>{const a=document.activeElement;return a&&/INPUT|TEXTAREA|SELECT/.test(a.tagName)&&$('#pin').contains(a);};
-function render(){if(!me)return;const f={pedidos:vPedidos,balcao:vBalcao,cozinha:vCozinha,entregas:vEntregas,relatorio:vRelatorio,estoque:vEstoque,ajustes:vAjustes}[tab];$('#headR').innerHTML=tab==='pedidos'?`<button class="openbtn open" type="button" id="bellb">${I.bell}${soundOn?'Som ligado':'Ativar som'}</button>`:'';$('#pin').innerHTML=f();if(tab==='balcao')pdvBind();}
+function render(){if(!me)return;const f={pedidos:vPedidos,balcao:vBalcao,cozinha:vCozinha,entregas:vEntregas,relatorio:vRelatorio,estoque:vEstoque,ajustes:vAjustes}[tab];const aberta=D.cfg.lojaAberta!==false;$('#headR').innerHTML=(me.role==='dono'||me.role==='atendente')?`<button class="openbtn ${aberta?'open':'closed'}" type="button" id="lojab">${I.pin.replace('<svg','<svg style="display:none"')}${aberta?'Loja aberta · fechar':'Loja fechada · abrir'}</button>`:'';$('#pin').innerHTML=f();if(tab==='balcao')pdvBind();}
 const known={prep:null};
 onData=k=>{
   if(!me)return;
@@ -365,11 +365,11 @@ function renderNewo(o,total){
   const itens=o.itens.map(i=>`<div class="li"><span>${i.qtd}x ${esc(i.nome)}${i.obs?`<small>“${esc(i.obs)}”</small>`:''}</span><span>${brl(i.preco*i.qtd)}</span></div>`).join('');
   if(refuse===o.id){
     $('#newo').innerHTML=`<div class="newo-box"><div class="newo-h" style="background:#3d1b18"><div><h2>Recusar pedido</h2><p>#${o.code}</p></div></div><div class="newo-b">${MOTIVOS.map((m,i)=>`<button class="ropt" type="button" role="radio" aria-checked="false" data-mot="${i}"><i></i>${m}</button>`).join('')}</div><div class="newo-f"><button class="rec" type="button" data-rback>Voltar</button><button class="recgo" type="button" data-rcancel disabled>Recusar</button></div></div>`;return;}
-  $('#newo').innerHTML=`<div class="newo-box"><div class="newo-h"><div class="ic">${I.bell}</div><div><h2>Pedido novo</h2><p>#${o.code} · ${total>1?total+' aguardando':'agora'}</p></div></div>
+  $('#newo').innerHTML=`<div class="newo-box"><div class="newo-h"><div class="ic">${I.bell}</div><div><h2>Pedido novo #${o.code}</h2><p>chegou às ${hhmm(o.at)} (${Math.max(0,Math.round((Date.now()-new Date(o.at))/60000))} min)${total>1?' · '+total+' aguardando':''}</p></div></div>
   <div class="newo-b"><div class="chips"><span class="chp info">${o.tipo==='entrega'?'🛵 Entrega':'🏠 Retirada'}</span><span class="chp">${esc(o.pay||'')}</span></div>
   <div class="who">${esc(o.nome||'Cliente')} <span>${esc(o.tel||'')}</span></div>${o.tipo==='entrega'?`<div class="addr">${esc(o.end||'')}${o.km?` · ${o.km.toFixed(1)} km`:''}</div>${o.loc?`<div class="addr" style="font-size:16px">📍 localização enviada</div>`:`<div class="addr" style="color:var(--warn);font-size:16px">⚠️ sem localização</div>`}`:''}
   <hr>${itens}${o.taxa?`<div class="li"><span>Taxa de entrega</span><span>${brl(o.taxa)}</span></div>`:''}<hr><div class="tt"><span>Total</span><span>${brl(o.total)}</span></div>${o.pay==='Dinheiro'&&o.troco?`<div class="troco"><span>Troco para</span><span>${brl(o.trocoPara)}</span></div>`:''}</div>
-  <div class="newo-f"><button class="rec" type="button" data-rec>Recusar</button><button class="acc" type="button" data-acc>${I.check}Aceitar</button></div></div>`;
+  <div class="newo-f"><button class="rec" type="button" data-rec>Recusar</button><button class="acc" type="button" data-acc>${I.check}Aceitar pedido</button></div></div>`;
   $('#newo').dataset.id=o.id;
 }
 $('#newo').addEventListener('click',e=>{
@@ -405,7 +405,8 @@ function ocAct(e){
   const b=e.target.closest('[data-a]');if(!b||e.type==='change')return false;
   ({pronto:()=>pronto(o),entregue:()=>entregue(o),pago:()=>confirmarPagamento(o),print:()=>imprimir(o)})[b.dataset.a]();return true;
 }
-$('#pin').addEventListener('click',e=>{if(e.target.closest('#bellb')){soundOn=true;unlockAudio();ding();render();return;}ocAct(e);});
+$('#headR').addEventListener('click',e=>{if(e.target.closest('#lojab')){const novo=D.cfg.lojaAberta===false;D.cfg.lojaAberta=novo;render();fdb.collection('config').doc('geral').set({lojaAberta:novo},{merge:true}).then(()=>toast(novo?'Loja aberta — clientes podem pedir':'Loja fechada — pedidos bloqueados no site')).catch(fail('alterar a loja'));}});
+$('#pin').addEventListener('click',e=>{ocAct(e);});
 $('#pin').addEventListener('change',e=>ocAct(e));
 
 /* ---- Pedidos ---- */
@@ -553,7 +554,7 @@ async function pdvFinalize(){
 
 /* ===== ESTOQUE / CARDÁPIO ===== */
 function vEstoque(){
-  const sub=`<div class="chips2">${[['estoque','Estoque'],['produtos','Copos'],['avulsos','Produtos avulsos']].map(([k,l])=>`<button type="button" data-es="${k}" aria-pressed="${estSub===k}">${l}</button>`).join('')}</div>`;
+  const sub=`<div class="chips2">${[['produtos','Copos'],['avulsos','Produtos avulsos'],['estoque','Estoque']].map(([k,l])=>`<button type="button" data-es="${k}" aria-pressed="${estSub===k}">${l}</button>`).join('')}</div>`;
   if(estSub==='estoque'){const crit=D.estoque.filter(i=>i.quantidade<i.estoqueIdeal);
     return sub+(crit.length?`<div class="warnb">⚠️ ${crit.length} item(ns) abaixo do mínimo: ${crit.map(i=>esc(i.nome)).join(', ')}</div>`:'')+`<button class="pbtn primary wide" style="text-align:center" type="button" data-editi="">+ Novo item</button><div class="pcard" style="padding:6px 18px">${D.estoque.slice().sort((a,b)=>(a.nome||'').localeCompare(b.nome||'')).map(i=>{const mx=i.estoqueMax||i.estoqueIdeal||1;const c=i.quantidade<i.estoqueIdeal;return `<div class="stock ${c?'crit':''}"><div class="top"><div><b>${esc(i.nome)}</b> ${i.isAdicional?'<span class="tag">adicional</span>':''}<div class="tiny">${+(+i.quantidade).toFixed(3)}${esc(i.unidade||'')} · mínimo ${i.estoqueIdeal||0}${esc(i.unidade||'')} · ${brl(i.valor)}</div></div><div class="qty2"><button type="button" data-st="${i.id}" data-d="-1">−</button><button type="button" data-st="${i.id}" data-d="1">+</button><button class="ibtn" type="button" data-editi="${i.id}">✎</button></div></div><div class="bar"><i style="width:${Math.max(0,Math.min(100,i.quantidade/mx*100))}%"></i></div></div>`;}).join('')||'<p class="sub" style="margin:12px 0">Nenhum item.</p>'}</div>`;}
   if(estSub==='produtos')return sub+`<button class="pbtn primary wide" style="text-align:center" type="button" data-editp="">+ Novo copo</button><div class="pcard" style="padding:6px 18px">${D.produtos.map(p=>`<div class="mrow"><div class="th">${p.foto?`<img src="${p.foto}" alt="">`:'<img src="copo-bs-3d.png" alt="" style="object-fit:contain;padding:6px">'}</div><div class="tx"><b>${esc(p.nome)}</b><small>${brl(p.preco)}${p.custo?' · custo '+brl(p.custo):''}</small></div><button class="ibtn" type="button" data-editp="${p.id}">✎</button></div>`).join('')||'<p class="sub" style="margin:12px 0">Nenhum copo.</p>'}</div>`;

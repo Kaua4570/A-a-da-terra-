@@ -395,7 +395,7 @@ function renderHome(){
   const ss=secoes();
   const atalho=(i,nome,img)=>`<button class="at" type="button" data-sec="${i}"><i style="${bgc}">${img}</i><span>${esc(nome)}</span></button>`;
   let h=`<header class="hero">${LOJA.capa?`<img class="banner" src="${esc(LOJA.capa)}" alt="">`:`<div class="ph"><img src="acai-bowl-3d.png" alt="" style="height:100%;filter:drop-shadow(0 14px 20px rgba(0,0,0,.5))"></div>`}
-   <div class="hero-in wrap"><div class="hero-top"><div class="logo"><img src="${esc(LOJA.logo)}" alt="Logo" onerror="this.style.display='none'"></div><div><h1 class="hero-name">${esc(LOJA.nome)}</h1><span class="status"><i></i>Aberto</span></div></div><p class="hero-slogan">${esc(LOJA.slogan)}</p></div></header>
+   <div class="hero-in wrap"><div class="hero-top"><div class="logo"><img src="${esc(LOJA.logo)}" alt="Logo" onerror="this.style.display='none'"></div><div><h1 class="hero-name">${esc(LOJA.nome)}</h1>${data.config.lojaAberta===false?'<span class="status" style="color:#f4806f"><i style="background:#f4806f"></i>Fechado no momento</span>':'<span class="status"><i></i>Aberto</span>'}</div></div><p class="hero-slogan">${esc(LOJA.slogan)}</p></div></header>
   <div class="specs"><div><b>${minTaxa?brl(minTaxa).replace(',00',''):'Grátis'}</b><span>taxa a partir de</span></div><div><b>${maxKm?maxKm+' km':'—'}</b><span>entregamos até</span></div><div><b>Grátis</b><span>retirada na loja</span></div></div>
   <div class="wrap"><p class="perk">${I.moto}Taxa de entrega calculada pela distância até você</p>
    <button class="searchbtn" type="button" data-nav="busca">${I.search}Buscar no cardápio…</button></div>
@@ -571,6 +571,7 @@ async function getNextOrderNumber(){
   return Math.floor(Math.random()*900)+100;
 }
 async function finalizarPedido(){
+  if(data.config.lojaAberta===false){toast('A loja está fechada no momento. Volte mais tarde.');return;}
   const err={};
   if(st.nome.trim().length<1)err.nome='Informe seu nome.';
   if(st.telefone.replace(/\D/g,'').length<10)err.tel='Informe o telefone com DDD.';
