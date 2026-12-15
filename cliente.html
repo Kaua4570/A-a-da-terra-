@@ -33,7 +33,9 @@ body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset
 .hero{position:relative;margin-top:calc(-1 * env(safe-area-inset-top,0px));min-height:260px;overflow:hidden;
   background:radial-gradient(90% 120% at 100% 0%,#6a2aa8 0%,#3a1760 40%,#1a1030 80%)}
 .hero .ph{position:absolute;right:-30px;top:46px;height:240px;opacity:.95}
-.hero img.banner{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.hero img.herobg{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:center}
+.hero.hasbg::after{background:linear-gradient(180deg,rgba(18,18,22,.42) 0%,rgba(18,18,22,.5) 40%,rgba(18,18,22,.95) 100%)}
+.hero.hasbg .hero-name,.hero.hasbg .status,.hero.hasbg .hero-slogan{text-shadow:0 2px 10px rgba(0,0,0,.7)}
 .hero::after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,rgba(18,18,22,.1) 30%,rgba(18,18,22,.92) 100%)}
 .hero-in{position:relative;z-index:2;padding-top:calc(env(safe-area-inset-top,0px) + 96px);padding-bottom:16px}
 .hero-top{display:flex;align-items:flex-end;gap:14px}
@@ -467,7 +469,7 @@ function assinarConfig(){
   ref.onSnapshot(sn=>{if(!sn.exists)return;const d=sn.data();const {numerosPedidoUsados,...rest}=d;const sig=JSON.stringify(rest);if(sig===cfgSig)return;cfgSig=sig;data.config={...data.config,...d};
     if(!data.config.tamanhos||!data.config.tamanhos.length)data.config.tamanhos=[{key:'300ml',label:'300ml',preco:15},{key:'500ml',label:'500ml',preco:20},{key:'700ml',label:'700ml',preco:25}];
     renderHome();if(view==='busca'&&document.activeElement!==document.getElementById('qin'))renderBusca();if(view==='perfil')renderPerfil();},()=>{});
-  const ic=fdb.collection('imagens');if(ic.onSnapshot)ic.onSnapshot(sn=>{const o={};sn.docs.forEach(d=>{o[d.id]=(d.data()||{}).dataUrl||'';});data.imgs=o;renderHome();},()=>{});
+  const ic=fdb.collection('imagens');if(ic.onSnapshot)ic.onSnapshot(sn=>{const o={};sn.docs.forEach(d=>{o[d.id]=(d.data()||{}).dataUrl||'';});data.imgs=o;renderHome();if(view==='busca')renderBusca();},()=>{});
   setInterval(()=>{const k=lojaStatus().short;if(k!==stSig){stSig=k;renderHome();}},30000);stSig=lojaStatus().short;
 }
 
@@ -479,13 +481,14 @@ $('#navIn').addEventListener('click',e=>{const b=e.target.closest('[data-nav]');
 function renderAll(){renderHome();renderNav();updateBar();}
 
 /* ==================== INÍCIO ==================== */
+const monteArt=()=>data.imgs.monte?`<img src="${esc(data.imgs.monte)}" alt="Monte seu açaí" loading="lazy">`:`<img class="thumb3d" src="acai-bowl-3d.png" alt="">`;
 const fotoDe=(p,fallback)=>p.foto?`<img src="${esc(p.foto)}" alt="${esc(p.nome)}" loading="lazy">`:(fallback?`<img class="thumb3d" src="${fallback}" alt="">`:`<span style="font-size:44px">${esc((p.emojis&&p.emojis.length)?p.emojis.join(''):'🥤')}</span>`);
 const bgc='--bgc:#3a1760';
 function itemCard(it,kind){
   const preco=kind==='criar'?`<small class="apartir">a partir de</small><span class="price money">${brl(Math.min(...data.config.tamanhos.map(t=>t.preco)))}</span>`:`<span class="price money">${brl(it.preco)}</span>`;
   const desc=kind==='criar'?'Escolha o tamanho e os adicionais. Preview ao vivo no copo.':kind==='preparado'?(it.tamanho||'Copo pronto, feito na hora.'):(it.descricao||'Produto avulso');
   const nome=kind==='criar'?'Monte seu açaí':it.nome;
-  const art=kind==='criar'?`<img class="thumb3d" src="acai-bowl-3d.png" alt="">`:fotoDe(it,kind==='preparado'?'copo-bs-3d.png':null);
+  const art=kind==='criar'?monteArt():fotoDe(it,kind==='preparado'?'copo-bs-3d.png':null);
   const esg=kind!=='criar'&&it.esgotado===true;
   const inCart=kind==='criar'?null:st.cart.find(c=>c.refId===it.id);
   return `<button class="it${esg?' esg':''}" type="button" data-k="${kind}" data-id="${esc(it.id||'')}"><span class="it-txt"><strong>${esc(nome)}</strong>${esg?'<span class="badge" style="background:#3b1c17;color:#f4806f">Esgotado</span>':(kind!=='criar'&&it.maisPedido?'<span class="badge">⭐ Mais pedido</span>':'')}${kind==='criar'?'<span class="badge">Personalize</span>':''}<span class="desc">${esc(desc)}</span><span class="price-row">${preco}</span></span><span class="it-art" style="${bgc}">${art}<span class="add" data-add>${inCart?'<b style="font-size:14px">'+inCart.qtd+'</b>':I.plus}</span></span></button>`;
@@ -506,14 +509,14 @@ function renderHome(){
   const soRet=E.fazerEntregas===false;
   const perk=soRet?'Somente retirada na loja':(E.gratisAcima>0?`Entrega grátis em pedidos acima de ${brl(E.gratisAcima).replace(',00','')}`:(E.tempoEntrega?`Entrega em ${esc(E.tempoEntrega)} na sua casa`:'Entrega rápida na sua casa'));
   const LG=data.imgs.logo||LOJA.logo,CAPA=data.imgs.capa||LOJA.capa;
-  let h=(AV.ativo&&AV.texto?`<div class="aviso ${esc(AV.estilo||'promo')}">${esc(AV.texto)}</div>`:'')+`<header class="hero">${CAPA?`<img class="banner" src="${esc(CAPA)}" alt="">`:`<div class="ph"><img src="acai-bowl-3d.png" alt="" style="height:100%;filter:drop-shadow(0 14px 20px rgba(0,0,0,.5))"></div>`}
+  let h=(AV.ativo&&AV.texto?`<div class="aviso ${esc(AV.estilo||'promo')}">${esc(AV.texto)}</div>`:'')+`<header class="hero${CAPA?' hasbg':''}">${CAPA?`<img class="herobg" src="${esc(CAPA)}" alt="">`:`<div class="ph"><img src="acai-bowl-3d.png" alt="" style="height:100%;filter:drop-shadow(0 14px 20px rgba(0,0,0,.5))"></div>`}
    <div class="hero-in wrap"><div class="hero-top"><div class="logo"><img src="${esc(LG)}" alt="Logo" onerror="this.style.display='none'"></div><div><h1 class="hero-name">${esc(LJ.nome)}</h1>${LS.aberto?`<span class="status"><i></i>${esc(LS.short)}</span>`:`<span class="status" style="color:#f4806f"><i style="background:#f4806f"></i>${esc(LS.short)}</span>`}</div></div>${LJ.slogan?`<p class="hero-slogan">${esc(LJ.slogan)}</p>`:''}</div></header>
   <div class="specs"><div><b>${esc(E.tempoEntrega||'—')}</b><span>tempo de entrega</span></div><div><b>${soRet?'—':(minTaxa?brl(minTaxa).replace(',00',''):'Grátis')}</b><span>taxa a partir de</span></div><div><b>${E.pedidoMinimo>0?brl(E.pedidoMinimo).replace(',00',''):'Sem mínimo'}</b><span>pedido mínimo</span></div></div>
   <div class="wrap"><p class="perk">${I.moto}${perk}</p>
    ${LS.aberto?'':`<div class="closed-note"><span>🕒</span><span><b>${esc(LS.msg)}</b>${LS.detail?' '+esc(LS.detail):''} Você pode ver o cardápio à vontade.</span></div>`}
    ${CP?`<button class="cupomcard" type="button" data-cupom="${esc(CP.codigo)}"><b>${esc(CP.codigo)}</b><span>${esc(cupomTxt(CP))}<br><small style="color:var(--muted)">Toque para usar no pedido</small></span></button>`:''}
    <button class="searchbtn" type="button" data-nav="busca">${I.search}Buscar açaí, complemento, sorvete…</button></div>
-  <div class="atalhos">${ss.slice(0,8).map((s,i)=>atalho(i,s.key==='criar'?'Monte o seu':s.nome,s.key==='criar'?`<img class="thumb3d" src="acai-bowl-3d.png" alt="">`:fotoDe(s.itens[0],s.itens[0]._k==='preparado'?'copo-bs-3d.png':null))).join('')}</div>
+  <div class="atalhos">${ss.slice(0,8).map((s,i)=>atalho(i,s.key==='criar'?'Monte o seu':s.nome,s.key==='criar'?monteArt():fotoDe(s.itens[0],s.itens[0]._k==='preparado'?'copo-bs-3d.png':null))).join('')}</div>
   <div class="wrap">`;
   ss.forEach((s,i)=>{h+=`<section class="menu-sec" id="sec-${i}"><h2>${esc(s.nome)}</h2>${s.itens.map(it=>itemCard(it,it._k||s.kind)).join('')}</section>`;});
   if(!ss.length)h+='<p class="empty">Nada encontrado.</p>';
