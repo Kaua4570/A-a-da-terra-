@@ -322,8 +322,23 @@ pre.msg{white-space:pre-wrap;word-break:break-word;text-align:left;background:va
 @keyframes sRoad{to{stroke-dashoffset:-14}}@keyframes sSpin{to{transform:rotate(360deg)}}
 @keyframes sBag{0%,100%{transform:translateX(0)}50%{transform:translateX(16px)}}
 @keyframes sSpark{0%,100%{transform:scale(.4);opacity:.3}50%{transform:scale(1.1);opacity:1}}
+.it.esg{opacity:.55}.it.esg .add{display:none}
 .tl li.cur i{background:transparent;border-color:#fff;border-top-color:transparent;animation:sSpin 1s linear infinite}
 @media (prefers-reduced-motion:reduce){.scene *,.tl li.cur i{animation:none!important}}
+
+/* ===== visual compacto no celular ===== */
+.hero{min-height:200px}.hero .ph{right:-24px;top:40px;height:170px}.hero-in{padding-top:calc(env(safe-area-inset-top,0px) + 64px);padding-bottom:12px}
+.logo{width:60px;height:60px;border-radius:16px}.hero-name{font-size:24px}.status{font-size:13.5px;margin-top:4px}.hero-slogan{font-size:14px;margin-top:8px}
+.specs{padding:9px 0;border-radius:16px;margin-top:10px}.specs b{font-size:16.5px}.specs span{font-size:12px}
+.perk{font-size:14px;margin-top:10px}.perk svg{width:20px;height:20px}.searchbtn{height:46px;border-radius:14px;margin-top:10px;font-size:15px}
+.atalhos{gap:10px;margin-top:12px}.at{width:64px;gap:5px;font-size:12px}.at i{width:56px;height:56px;border-width:2px}
+.menu-sec{margin-top:16px}.menu-sec h2{font-size:21px;margin-bottom:9px}
+.it{grid-template-columns:1fr 84px;gap:10px;padding:11px;border-radius:16px;margin-bottom:9px}.it-txt strong{font-size:16px}.it-txt .desc{font-size:13px}.price{font-size:17px}
+.it-art{border-radius:13px}.it-art img{border-radius:13px}.add{width:30px;height:30px;right:-3px;bottom:-5px;border-width:2.5px}.add svg{width:16px;height:16px}
+.nav button{font-size:11.5px;gap:1px}.nav button svg{width:21px;height:21px}.nav .ic{width:48px;height:28px;border-radius:14px}
+.cartbar button{height:50px}.chips button{padding:7px 13px;font-size:14px}
+.foot{font-size:13px}
+@media (min-width:700px){#app{max-width:520px}}
 </style>
 </head>
 <body>
@@ -378,31 +393,53 @@ function maskPhone(value){let d=value.replace(/\D/g,'').slice(0,11);let o='';if(
 async function preencherEnderecoAutomatico(lat,lng){try{const r=await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}&zoom=18&addressdetails=1`);const d=await r.json();const a=d.address||{};st.rua=a.road||a.pedestrian||st.rua;st.bairro=a.suburb||a.neighbourhood||a.village||a.city_district||st.bairro;}catch(e){}}
 
 /* ==================== CONFIGURAÇÕES DA LOJA (vêm do painel > Ajustes) ==================== */
-const DIAS_N=['Dom','Seg','Ter','Qua','Qui','Sex','Sáb'];
+/* ===== loja aberta/fechada: MESMA regra no painel e no site do cliente ===== */
+const DN=['Dom','Seg','Ter','Qua','Qui','Sex','Sáb'];
 const toMin=t=>{const m=/^(\d{1,2}):(\d{2})/.exec(t||'');return m?(+m[1])*60+(+m[2]):null;};
-function lojaInfo(){const l=data.config.loja||{};return {nome:l.nome||LOJA.nome,slogan:l.slogan!=null&&l.slogan!==''?l.slogan:LOJA.slogan,instagram:l.instagram||'',endereco:l.endereco||'',cidade:l.cidade||LOJA.cidade,whats:l.whats||data.config.telefoneLoja||''};}
-function lojaStatus(){
-  const c=data.config,now=new Date();
-  if(c.lojaAberta===false)return {aberto:false,msg:'A loja está fechada no momento.',detail:'',short:'Fechado no momento'};
-  if(c.pausaAte&&new Date(c.pausaAte)>now){const h=hhmm(c.pausaAte);return {aberto:false,msg:'Os pedidos estão pausados por um momento.',detail:'Voltamos às '+h+'.',short:'Pausado até '+h};}
+function agendaLoja(c,now){
   const H=c.horarios;if(!Array.isArray(H)||H.length!==7)return {aberto:true,msg:'',detail:'',short:'Aberto'};
   const d=now.getDay(),t=now.getHours()*60+now.getMinutes();
-  const dentro=(x,hoje)=>{if(!x||!x.on)return null;const a=toMin(x.de),b=toMin(x.ate);if(a==null||b==null)return null;if(b>a)return hoje&&t>=a&&t<b?x.ate:null;return hoje?(t>=a?x.ate:null):(t<b?x.ate:null);};
-  const ate=dentro(H[d],true)||dentro(H[(d+6)%7],false);
-  if(ate)return {aberto:true,msg:'',detail:'',short:'Aberto até '+ate};
+  const mk=(off,min)=>{const x=new Date(now);x.setHours(0,0,0,0);x.setDate(x.getDate()+off);x.setMinutes(min);return x;};
+  const win=(x,hoje)=>{if(!x||!x.on)return null;const a=toMin(x.de),b=toMin(x.ate);if(a==null||b==null)return null;if(b>a)return hoje&&t>=a&&t<b?{ate:x.ate}:null;return hoje?(t>=a?{ate:x.ate}:null):(t<b?{ate:x.ate}:null);};
+  const w=win(H[d],true)||win(H[(d+6)%7],false);
+  if(w)return {aberto:true,msg:'',detail:'',short:'Aberto até '+w.ate};
   const hj=H[d];if(hj&&hj.on&&toMin(hj.de)!=null&&t<toMin(hj.de))return {aberto:false,msg:'A loja está fechada agora.',detail:'Abre hoje às '+hj.de+'.',short:'Fechado · abre às '+hj.de};
-  for(let k=1;k<=7;k++){const x=H[(d+k)%7];if(x&&x.on&&toMin(x.de)!=null){const q=k===1?'amanhã':DIAS_N[(d+k)%7];return {aberto:false,msg:'A loja está fechada agora.',detail:'Abre '+q+' às '+x.de+'.',short:'Fechado · abre '+q+' às '+x.de};}}
+  for(let k=1;k<=7;k++){const x=H[(d+k)%7];if(x&&x.on&&toMin(x.de)!=null){const q=k===1?'amanhã':DN[(d+k)%7];return {aberto:false,msg:'A loja está fechada agora.',detail:'Abre '+q+' às '+x.de+'.',short:'Fechado · abre '+q+' às '+x.de};}}
   return {aberto:false,msg:'A loja está fechada agora.',detail:'',short:'Fechado no momento'};
 }
+/* instante em que o expediente de hoje termina (se já passou ou não há horário: fim do dia) */
+function fechamentoHoje(c,now){
+  const H=c.horarios,x=Array.isArray(H)&&H.length===7?H[now.getDay()]:null;
+  if(x&&x.on){const a=toMin(x.de),b=toMin(x.ate);if(a!=null&&b!=null){const e=new Date(now);e.setHours(0,0,0,0);e.setMinutes(b);if(b<=a)e.setDate(e.getDate()+1);if(e>now)return e;}}
+  const f=new Date(now);f.setHours(23,59,59,0);return f;
+}
+function lojaStatusC(c){
+  const now=new Date(),base=agendaLoja(c,now);
+  if(c.pausaAte&&new Date(c.pausaAte)>now){const h=new Date(c.pausaAte).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'});return {aberto:false,msg:'Os pedidos estão pausados por um momento.',detail:'Voltamos às '+h+'.',short:'Pausado até '+h,sched:base.aberto};}
+  const ab=c.abertura;
+  if(ab&&ab.ate&&new Date(ab.ate)>now){
+    const h=new Date(ab.ate).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'});
+    if(ab.estado==='aberta')return {aberto:true,msg:'',detail:'',short:'Aberto até '+h,manual:true,sched:base.aberto};
+    return {aberto:false,msg:'A loja está fechada no momento.',detail:'',short:'Fechado no momento',manual:true,sched:base.aberto};
+  }
+  return {...base,manual:false,sched:base.aberto};
+}
+
+function lojaInfo(){const l=data.config.loja||{};return {nome:l.nome||LOJA.nome,slogan:l.slogan!=null&&l.slogan!==''?l.slogan:LOJA.slogan,instagram:l.instagram||'',endereco:l.endereco||'',cidade:l.cidade||LOJA.cidade,whats:l.whats||data.config.telefoneLoja||''};}
+const lojaStatus=()=>lojaStatusC(data.config);
 const cuponsAtivos=()=>(data.config.cupons||[]).filter(x=>x&&x.codigo&&x.ativo!==false);
 const cupomDestaque=()=>cuponsAtivos()[0]||null;
 const cupomTxt=x=>(x.tipo==='val'?brl(+x.valor||0):(+x.valor||0)+'%')+' de desconto'+(+x.minimo>0?' em pedidos a partir de '+brl(+x.minimo):'');
 function descontoAtual(){const c=cuponsAtivos().find(x=>x.codigo===st.cupom);if(!c)return 0;const sub=cartTotal();if(sub<(+c.minimo||0))return 0;return Math.min(sub,c.tipo==='val'?(+c.valor||0):sub*(+c.valor||0)/100);}
 const payList=()=>{const p=data.config.pagamentos||{};const l=[['Dinheiro',p.dinheiro],['Pix',p.pix],['Cartão',p.cartao]].filter(x=>x[1]!==false).map(x=>x[0]);return l.length?l:['Dinheiro'];};
+const CATS0=[{id:'copos',nome:'Copos prontos'},{id:'combos',nome:'Combos'},{id:'avulsos',nome:'Produtos'}];
+const catsC=()=>{const x=data.config.categorias;return Array.isArray(x)&&x.length?x:CATS0;};
+function catDeC(it){const L=catsC();if(it.categoriaId&&L.some(c=>c.id===it.categoriaId))return it.categoriaId;const d=it._k==='produto'?'avulsos':(/^\s*combo/i.test(it.nome||'')?'combos':'copos');return L.some(c=>c.id===d)?d:L[0].id;}
+const ordC=(a,b)=>(a.ordem==null?1e6:a.ordem)-(b.ordem==null?1e6:b.ordem);
 const custoU=a=>a.custoUnit!=null?+a.custoUnit:(a.quantidade>0?a.valor/a.quantidade:0);
 
 /* ==================== ESTADO E DADOS ==================== */
-const data={produtos:[],avulsos:[],adicionais:[],estoqueAll:[],config:{tamanhos:[],chavePix:'',lojaLocalizacao:null,faixasEntrega:[],taxaMinima:0,telefoneLoja:''}};
+const data={imgs:{},produtos:[],avulsos:[],adicionais:[],estoqueAll:[],config:{tamanhos:[],chavePix:'',lojaLocalizacao:null,faixasEntrega:[],taxaMinima:0,telefoneLoja:''}};
 const st={cart:[],tipoEntrega:'retirada',bairro:'',rua:'',complemento:'',entregaLoc:null,nome:'',telefone:'',pay:'Dinheiro',precisaTroco:null,trocoPara:null,obs:'',numeroPedido:null,ultimaTaxa:0,pedidoClienteId:null,cupom:'',cupomTxt:''};
 let view='home',filtro='',activeCat=0;
 try{const c=JSON.parse(localStorage.getItem('bs_cliente')||'null');if(c)Object.assign(st,{nome:c.nome||'',telefone:c.telefone||'',bairro:c.bairro||'',rua:c.rua||'',complemento:c.complemento||''});}catch(e){}
@@ -413,7 +450,8 @@ const cartCount=()=>st.cart.reduce((s,i)=>s+i.qtd,0);
 function taxaAtual(){const loja=data.config.lojaLocalizacao;if(st.tipoEntrega!=='entrega'||!st.entregaLoc||!loja)return {km:null,taxa:0};const km=calcDistKm(loja.lat,loja.lng,st.entregaLoc.lat,st.entregaLoc.lng);const E=data.config.entrega||{};let tx=calcTaxa(km);if(E.gratisAcima>0&&cartTotal()>=E.gratisAcima)tx=0;return {km,taxa:tx};}
 
 /* ==================== CARREGAR CARDÁPIO ==================== */
-Promise.all([fdb.collection('produtos').get(),fdb.collection('produtosAvulsos').get(),fdb.collection('estoque').get(),fdb.collection('config').doc('geral').get()]).then(([p,a,e,c])=>{
+Promise.all([fdb.collection('produtos').get(),fdb.collection('produtosAvulsos').get(),fdb.collection('estoque').get(),fdb.collection('config').doc('geral').get(),fdb.collection('imagens').get().catch(()=>({docs:[]}))]).then(([p,a,e,c,im])=>{
+  (im.docs||[]).forEach(d=>{data.imgs[d.id]=(d.data()||{}).dataUrl||'';});
   data.produtos=p.docs.map(d=>({id:d.id,...d.data()}));data.avulsos=a.docs.map(d=>({id:d.id,...d.data()}));
   const est=e.docs.map(d=>({id:d.id,...d.data()}));data.adicionais=est.filter(i=>i.isAdicional);data.estoqueAll=est;
   if(c.exists)data.config={...data.config,...c.data()};
@@ -429,6 +467,7 @@ function assinarConfig(){
   ref.onSnapshot(sn=>{if(!sn.exists)return;const d=sn.data();const {numerosPedidoUsados,...rest}=d;const sig=JSON.stringify(rest);if(sig===cfgSig)return;cfgSig=sig;data.config={...data.config,...d};
     if(!data.config.tamanhos||!data.config.tamanhos.length)data.config.tamanhos=[{key:'300ml',label:'300ml',preco:15},{key:'500ml',label:'500ml',preco:20},{key:'700ml',label:'700ml',preco:25}];
     renderHome();if(view==='busca'&&document.activeElement!==document.getElementById('qin'))renderBusca();if(view==='perfil')renderPerfil();},()=>{});
+  const ic=fdb.collection('imagens');if(ic.onSnapshot)ic.onSnapshot(sn=>{const o={};sn.docs.forEach(d=>{o[d.id]=(d.data()||{}).dataUrl||'';});data.imgs=o;renderHome();},()=>{});
   setInterval(()=>{const k=lojaStatus().short;if(k!==stSig){stSig=k;renderHome();}},30000);stSig=lojaStatus().short;
 }
 
@@ -447,15 +486,16 @@ function itemCard(it,kind){
   const desc=kind==='criar'?'Escolha o tamanho e os adicionais. Preview ao vivo no copo.':kind==='preparado'?(it.tamanho||'Copo pronto, feito na hora.'):(it.descricao||'Produto avulso');
   const nome=kind==='criar'?'Monte seu açaí':it.nome;
   const art=kind==='criar'?`<img class="thumb3d" src="acai-bowl-3d.png" alt="">`:fotoDe(it,kind==='preparado'?'copo-bs-3d.png':null);
+  const esg=kind!=='criar'&&it.esgotado===true;
   const inCart=kind==='criar'?null:st.cart.find(c=>c.refId===it.id);
-  return `<button class="it" type="button" data-k="${kind}" data-id="${esc(it.id||'')}"><span class="it-txt"><strong>${esc(nome)}</strong>${kind==='criar'?'<span class="badge">Personalize</span>':''}<span class="desc">${esc(desc)}</span><span class="price-row">${preco}</span></span><span class="it-art" style="${bgc}">${art}<span class="add" data-add>${inCart?'<b style="font-size:14px">'+inCart.qtd+'</b>':I.plus}</span></span></button>`;
+  return `<button class="it${esg?' esg':''}" type="button" data-k="${kind}" data-id="${esc(it.id||'')}"><span class="it-txt"><strong>${esc(nome)}</strong>${esg?'<span class="badge" style="background:#3b1c17;color:#f4806f">Esgotado</span>':(kind!=='criar'&&it.maisPedido?'<span class="badge">⭐ Mais pedido</span>':'')}${kind==='criar'?'<span class="badge">Personalize</span>':''}<span class="desc">${esc(desc)}</span><span class="price-row">${preco}</span></span><span class="it-art" style="${bgc}">${art}<span class="add" data-add>${inCart?'<b style="font-size:14px">'+inCart.qtd+'</b>':I.plus}</span></span></button>`;
 }
 function secoes(){
   const q=norm(filtro);const m=n=>!q||norm(n).includes(q);
   const out=[];
-  if(!q||norm('monte seu açaí criar copo').includes(q))out.push({nome:'Monte seu açaí',itens:[{criar:true}],kind:'criar'});
-  const pr=data.produtos.filter(p=>m(p.nome));if(pr.length)out.push({nome:'Copos prontos',itens:pr,kind:'preparado'});
-  const av=data.avulsos.filter(a=>m(a.nome));if(av.length)out.push({nome:'Produtos',itens:av,kind:'produto'});
+  if(!q||norm('monte seu açaí criar copo').includes(q))out.push({nome:'Monte seu açaí',key:'criar',itens:[{criar:true}],kind:'criar'});
+  const all=data.produtos.map(x=>({...x,_k:'preparado'})).concat(data.avulsos.map(x=>({...x,_k:'produto'})));
+  catsC().forEach(cat=>{const its=all.filter(x=>catDeC(x)===cat.id&&m(x.nome)).sort(ordC);if(its.length)out.push({nome:cat.nome,key:cat.id,itens:its,kind:'misto'});});
   return out;
 }
 function renderHome(){
@@ -465,16 +505,17 @@ function renderHome(){
   const atalho=(i,nome,img)=>`<button class="at" type="button" data-sec="${i}"><i style="${bgc}">${img}</i><span>${esc(nome)}</span></button>`;
   const soRet=E.fazerEntregas===false;
   const perk=soRet?'Somente retirada na loja':(E.gratisAcima>0?`Entrega grátis em pedidos acima de ${brl(E.gratisAcima).replace(',00','')}`:(E.tempoEntrega?`Entrega em ${esc(E.tempoEntrega)} na sua casa`:'Entrega rápida na sua casa'));
-  let h=(AV.ativo&&AV.texto?`<div class="aviso ${esc(AV.estilo||'promo')}">${esc(AV.texto)}</div>`:'')+`<header class="hero">${LOJA.capa?`<img class="banner" src="${esc(LOJA.capa)}" alt="">`:`<div class="ph"><img src="acai-bowl-3d.png" alt="" style="height:100%;filter:drop-shadow(0 14px 20px rgba(0,0,0,.5))"></div>`}
-   <div class="hero-in wrap"><div class="hero-top"><div class="logo"><img src="${esc(LOJA.logo)}" alt="Logo" onerror="this.style.display='none'"></div><div><h1 class="hero-name">${esc(LJ.nome)}</h1>${LS.aberto?`<span class="status"><i></i>${esc(LS.short)}</span>`:`<span class="status" style="color:#f4806f"><i style="background:#f4806f"></i>${esc(LS.short)}</span>`}</div></div>${LJ.slogan?`<p class="hero-slogan">${esc(LJ.slogan)}</p>`:''}</div></header>
+  const LG=data.imgs.logo||LOJA.logo,CAPA=data.imgs.capa||LOJA.capa;
+  let h=(AV.ativo&&AV.texto?`<div class="aviso ${esc(AV.estilo||'promo')}">${esc(AV.texto)}</div>`:'')+`<header class="hero">${CAPA?`<img class="banner" src="${esc(CAPA)}" alt="">`:`<div class="ph"><img src="acai-bowl-3d.png" alt="" style="height:100%;filter:drop-shadow(0 14px 20px rgba(0,0,0,.5))"></div>`}
+   <div class="hero-in wrap"><div class="hero-top"><div class="logo"><img src="${esc(LG)}" alt="Logo" onerror="this.style.display='none'"></div><div><h1 class="hero-name">${esc(LJ.nome)}</h1>${LS.aberto?`<span class="status"><i></i>${esc(LS.short)}</span>`:`<span class="status" style="color:#f4806f"><i style="background:#f4806f"></i>${esc(LS.short)}</span>`}</div></div>${LJ.slogan?`<p class="hero-slogan">${esc(LJ.slogan)}</p>`:''}</div></header>
   <div class="specs"><div><b>${esc(E.tempoEntrega||'—')}</b><span>tempo de entrega</span></div><div><b>${soRet?'—':(minTaxa?brl(minTaxa).replace(',00',''):'Grátis')}</b><span>taxa a partir de</span></div><div><b>${E.pedidoMinimo>0?brl(E.pedidoMinimo).replace(',00',''):'Sem mínimo'}</b><span>pedido mínimo</span></div></div>
   <div class="wrap"><p class="perk">${I.moto}${perk}</p>
    ${LS.aberto?'':`<div class="closed-note"><span>🕒</span><span><b>${esc(LS.msg)}</b>${LS.detail?' '+esc(LS.detail):''} Você pode ver o cardápio à vontade.</span></div>`}
    ${CP?`<button class="cupomcard" type="button" data-cupom="${esc(CP.codigo)}"><b>${esc(CP.codigo)}</b><span>${esc(cupomTxt(CP))}<br><small style="color:var(--muted)">Toque para usar no pedido</small></span></button>`:''}
    <button class="searchbtn" type="button" data-nav="busca">${I.search}Buscar açaí, complemento, sorvete…</button></div>
-  <div class="atalhos">${atalho(0,'Monte o seu',`<img class="thumb3d" src="acai-bowl-3d.png" alt="">`)}${data.produtos.length?atalho(1,'Copos prontos',fotoDe(data.produtos[0],'copo-bs-3d.png')):''}${data.avulsos.length?atalho(2,'Produtos',fotoDe(data.avulsos[0])):''}</div>
+  <div class="atalhos">${ss.slice(0,8).map((s,i)=>atalho(i,s.key==='criar'?'Monte o seu':s.nome,s.key==='criar'?`<img class="thumb3d" src="acai-bowl-3d.png" alt="">`:fotoDe(s.itens[0],s.itens[0]._k==='preparado'?'copo-bs-3d.png':null))).join('')}</div>
   <div class="wrap">`;
-  ss.forEach((s,i)=>{h+=`<section class="menu-sec" id="sec-${i}"><h2>${esc(s.nome)}</h2>${s.itens.map(it=>itemCard(it,s.kind)).join('')}</section>`;});
+  ss.forEach((s,i)=>{h+=`<section class="menu-sec" id="sec-${i}"><h2>${esc(s.nome)}</h2>${s.itens.map(it=>itemCard(it,it._k||s.kind)).join('')}</section>`;});
   if(!ss.length)h+='<p class="empty">Nada encontrado.</p>';
   const em=cfg.empresa||{};const endEmp=[em.rua&&(em.rua+(em.numero?', '+em.numero:'')),em.bairro,em.cidade&&(em.cidade+(em.estado?'/'+em.estado:''))].filter(Boolean).join(' · ');
   h+=`<footer class="foot"><b>${esc(LJ.nome)}</b>${LJ.endereco?`<span>${esc(LJ.endereco)}</span>`:''}${LJ.whats?`<span>WhatsApp ${esc(LJ.whats)}</span>`:''}${LJ.instagram?`<span><a href="https://instagram.com/${encodeURIComponent(LJ.instagram)}" target="_blank" rel="noopener">@${esc(LJ.instagram)}</a></span>`:''}${em.razao?`<span>${esc(em.razao)}${em.cnpj?' · CNPJ '+esc(em.cnpj):''}</span>`:''}${endEmp?`<span>${esc(endEmp)}</span>`:''}${em.telefone||em.email?`<span>${esc([em.telefone,em.email].filter(Boolean).join(' · '))}</span>`:''}<span>© ${new Date().getFullYear()} ${esc(LJ.nome)}</span></footer></div>`;
@@ -489,6 +530,7 @@ $('#v-home').addEventListener('click',e=>{
 });
 function onItem(btn,addEl){
   const k=btn.dataset.k,id=btn.dataset.id;
+  if(btn.classList.contains('esg')){toast('Esse item está esgotado no momento.');return;}
   if(k==='criar'){openBuilder();return;}
   if(k==='preparado'){const p=data.produtos.find(x=>x.id===id);if(p){addPreparado(p);flyToBag(addEl||btn,'copo-bs-3d.png');}return;}
   const a=data.avulsos.find(x=>x.id===id);if(a){addAvulso(a);flyToBag(addEl||btn,a.foto||null);}
@@ -497,12 +539,12 @@ let buscaCat='';
 function renderBusca(){
   const q=norm(filtro.trim());
   const cur=document.getElementById('qin');const keep=cur&&document.activeElement===cur;
-  let ss=secoes();if(buscaCat)ss=ss.filter(x=>x.kind===buscaCat);
+  let ss=secoes();if(buscaCat)ss=ss.filter(x=>x.key===buscaCat);
   const mostrar=q||buscaCat;
-  const chips=[['criar','Monte seu açaí'],['preparado','Copos prontos'],['produto','Produtos']];
+  const chips=[['criar','Monte seu açaí']].concat(catsC().map(x=>[x.id,x.nome]));
   $('#v-busca').innerHTML=`<div class="wrap" style="padding-top:calc(env(safe-area-inset-top,0px) + 16px)"><h2 style="font-size:30px;margin-bottom:14px">Buscar</h2><label class="searchbtn" style="margin-top:0;cursor:text">${I.search}<input id="qin" type="search" value="${esc(filtro)}" placeholder="Buscar açaí, complemento, sorvete…" autocomplete="off" style="flex:1;min-width:0;background:none;border:0;outline:0;color:var(--text);font:inherit"></label>
   <div class="chips">${chips.map(([k,l])=>`<button type="button" data-bc="${k}" aria-pressed="${buscaCat===k}">${l}</button>`).join('')}</div>
-  <div style="margin-top:16px">${mostrar?(ss.map(s=>s.itens.map(it=>itemCard(it,s.kind)).join('')).join('')||'<p class="empty">Nada encontrado'+(q?' para “'+esc(filtro)+'”':'')+'.</p>'):'<p class="empty">Digite o nome de um copo, produto ou adicional, ou escolha uma categoria.</p>'}</div></div>`;
+  <div style="margin-top:16px">${mostrar?(ss.map(s=>s.itens.map(it=>itemCard(it,it._k||s.kind)).join('')).join('')||'<p class="empty">Nada encontrado'+(q?' para “'+esc(filtro)+'”':'')+'.</p>'):'<p class="empty">Digite o nome de um copo, produto ou adicional, ou escolha uma categoria.</p>'}</div></div>`;
   if(keep){const i=document.getElementById('qin');i.focus();i.setSelectionRange(i.value.length,i.value.length);}
 }
 $('#v-busca').addEventListener('input',e=>{if(e.target.id==='qin'){filtro=e.target.value;renderBusca();}});
@@ -541,34 +583,52 @@ $('#sheet').addEventListener('click',e=>{if(e.target.closest('[data-close]'))clo
 
 /* ==================== MONTE SEU AÇAÍ ==================== */
 let bd=null;
-function openBuilder(){bd={size:null,taps:[]};renderBuilder(true);}
-const bdTotal=()=>{const s=data.config.tamanhos.find(x=>x.key===bd.size);return (s?s.preco:0)+bd.taps.reduce((t,id)=>{const a=data.adicionais.find(x=>x.id===id);return t+(a?a.precoAdicional:0);},0);};
+const gruposMonte=()=>((data.config.monte&&data.config.monte.grupos)||[]).filter(g=>g&&g.nome&&(g.itens||[]).length);
+const estById=id=>data.estoqueAll.find(x=>x.id===id);
+function openBuilder(){bd={size:null,taps:[],sel:{},qtd:1,obs:''};renderBuilder(true);}
+const bdBase=()=>Math.min(...data.config.tamanhos.map(t=>t.preco));
+const bdUnit=()=>{const s=data.config.tamanhos.find(x=>x.key===bd.size);let t=s?s.preco:0;gruposMonte().forEach(g=>(bd.sel[g.id]||[]).forEach(eid=>{const it=g.itens.find(x=>x.estoqueId===eid);if(it&&g.tipo==='pago')t+=+it.preco||0;}));return t+bd.taps.reduce((t2,id)=>{const a=data.adicionais.find(x=>x.id===id);return t2+(a?a.precoAdicional:0);},0);};
+const bdTotal=()=>bdUnit()*(bd?bd.qtd:1);
 function renderBuilder(fresh,showErr){
-  const sizes=data.config.tamanhos;const total=bdTotal();
+  const sizes=data.config.tamanhos;const total=bdTotal();const M=data.config.monte||{};const base=bdBase();
   const pos=[[8,22],[4,56],[14,40],[2,32],[10,66],[0,48],[16,26],[6,72]];
   const tops=bd.taps.slice(0,8).map((id,i)=>{const a=data.adicionais.find(x=>x.id===id);const f=a&&icone3d(a.nome);return f?`<img src="${f}" alt="" style="top:${pos[i][0]+6}%;left:${pos[i][1]}%">`:'';}).join('');
-  const html=`<div class="sheet-body" data-view="bd" style="padding-top:0"><div class="p-pic" style="${bgc}"><button class="back p-back" type="button" data-close aria-label="Voltar">${I.back}</button><img class="p3d" src="${bd.size?'copo-bs-3d.png':'acai-bowl-3d.png'}" alt=""><div class="tops">${tops}</div></div>
-   <h2 class="p-title">Monte seu açaí</h2><p class="p-desc">Escolha o tamanho e os adicionais. O total muda na hora.</p>
-   <div class="grp"><div class="grp-h"><h3>Tamanho</h3><span class="rule req ${showErr&&!bd.size?'err':''}">Obrigatório</span></div>${sizes.map(s=>`<button type="button" class="opt" role="radio" aria-checked="${bd.size===s.key}" data-size="${esc(s.key)}"><span class="ctl"></span><span class="n">${esc(s.label)}</span><span class="d money">${brl(s.preco)}</span></button>`).join('')}</div>
-   <div class="grp"><div class="grp-h"><h3>Adicionais</h3><span class="rule">Opcional · ${bd.taps.length} escolhido(s)</span></div>
-   ${data.adicionais.length?data.adicionais.map(a=>{const n=bd.taps.filter(x=>x===a.id).length;const f=icone3d(a.nome);return `<div class="step-row ${n?'on':''}"><span class="ph3">${f?`<img src="${f}" alt="">`:esc((a.emojis&&a.emojis.length)?a.emojis.join(''):'✨')}</span><span class="n">${esc(a.nome)}<small class="money">+ ${brl(a.precoAdicional)}</small></span><div class="qty"><button type="button" data-minus="${esc(a.id)}" ${n?'':'disabled'} aria-label="Menos">${I.minus}</button><output>${n}</output><button type="button" data-plus="${esc(a.id)}" aria-label="Mais">${I.plus}</button></div></div>`;}).join(''):'<p class="empty">Nenhum adicional disponível.</p>'}</div></div>
-   <div class="sheet-foot"><button class="btn" type="button" data-bdadd><span>Adicionar à sacola</span><span class="money">${brl(total)}</span></button></div>`;
+  const foto=data.imgs.monte;
+  const pic=foto?`<div class="p-pic" style="height:230px"><button class="back p-back" type="button" data-close aria-label="Voltar">${I.back}</button><img src="${esc(foto)}" alt="" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover"></div>`:`<div class="p-pic" style="${bgc};height:230px"><button class="back p-back" type="button" data-close aria-label="Voltar">${I.back}</button><img class="p3d" src="${bd.size?'copo-bs-3d.png':'acai-bowl-3d.png'}" alt=""><div class="tops">${tops}</div></div>`;
+  const grupos=gruposMonte().map(g=>{const sel=bd.sel[g.id]||[];const falta=g.obrigatorio&&!sel.length;
+    return `<div class="grp"><div class="grp-h"><h3>${esc(g.nome)}</h3><span class="rule ${g.obrigatorio?'req':''} ${showErr&&falta?'err':''}">${g.obrigatorio?'Obrigatório':'Opcional'} · até ${g.max||1}</span><span class="rule" style="background:transparent;padding:0">${sel.length}/${g.max||1}</span></div>
+     ${g.itens.map(it=>{const e=estById(it.estoqueId);if(!e)return '';const on=sel.includes(it.estoqueId);return `<button type="button" class="opt" role="checkbox" aria-checked="${on}" data-gi="${esc(g.id)}" data-ei="${esc(it.estoqueId)}"><span class="ctl"></span><span class="n">${esc(e.nome)}</span>${g.tipo==='pago'&&it.preco>0?`<span class="d money">+ ${brl(it.preco)}</span>`:''}</button>`;}).join('')}</div>`;}).join('');
+  const html=`<div class="sheet-body" data-view="bd" style="padding-top:0">${pic}
+   <h2 class="p-title">Monte seu açaí</h2><p class="p-desc">${esc(M.desc||'Açaí batido na hora. Você escolhe o tamanho, os complementos e a cobertura.')}</p>
+   <small class="apartir" style="color:var(--muted);display:block">a partir de</small><div class="price money" style="font-size:24px">${brl(base)}</div>
+   <div class="grp"><div class="grp-h"><h3>Tamanho</h3><span class="rule req ${showErr&&!bd.size?'err':''}">Obrigatório</span></div>${sizes.map(s=>`<button type="button" class="opt" role="radio" aria-checked="${bd.size===s.key}" data-size="${esc(s.key)}"><span class="ctl"></span><span class="n">${esc(s.label)}</span><span class="d money">${s.preco>base?'+ '+brl(s.preco-base):''}</span></button>`).join('')}</div>
+   ${grupos}
+   ${data.adicionais.length?`<div class="grp"><div class="grp-h"><h3>Adicionais</h3><span class="rule">Opcional · ${bd.taps.length} escolhido(s)</span></div>
+   ${data.adicionais.map(a=>{const n=bd.taps.filter(x=>x===a.id).length;const f=icone3d(a.nome);return `<div class="step-row ${n?'on':''}"><span class="ph3">${f?`<img src="${f}" alt="">`:esc((a.emojis&&a.emojis.length)?a.emojis.join(''):'✨')}</span><span class="n">${esc(a.nome)}<small class="money">+ ${brl(a.precoAdicional)}</small></span><div class="qty"><button type="button" data-minus="${esc(a.id)}" ${n?'':'disabled'} aria-label="Menos">${I.minus}</button><output>${n}</output><button type="button" data-plus="${esc(a.id)}" aria-label="Mais">${I.plus}</button></div></div>`;}).join('')}</div>`:''}
+   <div class="grp"><h3 style="font-size:17px;margin-bottom:8px">Alguma observação?</h3><textarea id="bd-obs" maxlength="140" rows="3" placeholder="Ex.: complementos separados" style="width:100%;border-radius:14px;border:1.5px solid var(--line);background:var(--surface);color:var(--text);padding:12px;font:inherit;resize:none">${esc(bd.obs)}</textarea><small id="bd-cnt" style="display:block;text-align:right;color:var(--muted)">${bd.obs.length}/140</small></div></div>
+   <div class="sheet-foot"><div class="qty" style="border:1.5px solid var(--line);border-radius:999px"><button type="button" data-q="-1" ${bd.qtd<=1?'disabled':''} aria-label="Menos">${I.minus}</button><output>${bd.qtd}</output><button type="button" data-q="1" aria-label="Mais">${I.plus}</button></div><button class="btn" type="button" data-bdadd style="flex:1"><span>Adicionar</span><span class="money">${brl(total)}</span></button></div>`;
   if(fresh)openSheet(html,'bd');else setSheet(html,'bd');
 }
+$('#sheet').addEventListener('input',e=>{if(sheetKind==='bd'&&bd&&e.target.id==='bd-obs'){bd.obs=e.target.value;const k=$('#bd-cnt');if(k)k.textContent=bd.obs.length+'/140';}});
 $('#sheet').addEventListener('click',e=>{
   if(sheetKind!=='bd'||!bd)return;const t=e.target;let b;
   if((b=t.closest('[data-size]'))){bd.size=b.dataset.size;renderBuilder();return;}
   if((b=t.closest('[data-plus]'))){bd.taps.push(b.dataset.plus);renderBuilder();return;}
   if((b=t.closest('[data-minus]'))){const i=bd.taps.indexOf(b.dataset.minus);if(i>-1)bd.taps.splice(i,1);renderBuilder();return;}
+  if((b=t.closest('[data-q]'))){bd.qtd=Math.max(1,Math.min(20,bd.qtd+(+b.dataset.q)));renderBuilder();return;}
+  if((b=t.closest('[data-gi]'))){const g=gruposMonte().find(x=>x.id===b.dataset.gi);if(!g)return;const sel=bd.sel[g.id]=bd.sel[g.id]||[];const k=sel.indexOf(b.dataset.ei);const max=g.max||1;
+    if(k>-1)sel.splice(k,1);else if(max===1){sel.length=0;sel.push(b.dataset.ei);}else if(sel.length>=max){toast('Você pode escolher até '+max+' em '+g.nome+'.');return;}else sel.push(b.dataset.ei);
+    renderBuilder();return;}
   if(t.closest('[data-bdadd]')){
-    if(!bd.size){renderBuilder(false,true);const r=$('#sheet .rule.err');r&&r.scrollIntoView({block:'center'});return;}
+    const faltam=gruposMonte().filter(g=>g.obrigatorio&&!(bd.sel[g.id]||[]).length);
+    if(!bd.size||faltam.length){renderBuilder(false,true);const r=$('#sheet .rule.err');r&&r.scrollIntoView({block:'center'});if(faltam.length&&bd.size)toast('Escolha: '+faltam.map(g=>g.nome).join(', '));return;}
     const sd=data.config.tamanhos.find(s=>s.key===bd.size);
-    const nomes=bd.taps.map(id=>(data.adicionais.find(a=>a.id===id)||{}).nome).filter(Boolean);
-    const ad=bd.taps.reduce((s,id)=>{const a=data.adicionais.find(x=>x.id===id);return s+(a?a.precoAdicional:0);},0);
-    const custo=bd.taps.reduce((s,id)=>{const a=data.adicionais.find(x=>x.id===id);if(!a)return s;return s+custoU(a)*a.porcaoQtd;},0);
-    const composicao=bd.taps.map(id=>{const a=data.adicionais.find(x=>x.id===id);return {estoqueId:id,porcaoQtd:a?a.porcaoQtd:0};});
-    flyToBag($('#sheet .p-pic img.p3d'),'copo-bs-3d.png');
-    st.cart.push({refId:'copo-'+Date.now(),tipo:'copo-personalizado',nome:`Açaí ${sd.label}`+(nomes.length?' + '+nomes.join(' + '):''),preco:sd.preco+ad,qtd:1,obs:'',custo,composicao});
+    const sels=[];gruposMonte().forEach(g=>(bd.sel[g.id]||[]).forEach(eid=>{const e=estById(eid);if(e)sels.push(e);}));
+    const nomes=sels.map(e=>e.nome).concat(bd.taps.map(id=>(data.adicionais.find(a=>a.id===id)||{}).nome).filter(Boolean));
+    const custo=sels.reduce((s,e)=>s+custoU(e)*(e.porcaoQtd||0),0)+bd.taps.reduce((s,id)=>{const a=data.adicionais.find(x=>x.id===id);if(!a)return s;return s+custoU(a)*a.porcaoQtd;},0);
+    const composicao=sels.map(e=>({estoqueId:e.id,porcaoQtd:e.porcaoQtd||0})).concat(bd.taps.map(id=>{const a=data.adicionais.find(x=>x.id===id);return {estoqueId:id,porcaoQtd:a?a.porcaoQtd:0};}));
+    flyToBag($('#sheet .p-pic img'),'copo-bs-3d.png');
+    st.cart.push({refId:'copo-'+Date.now(),tipo:'copo-personalizado',nome:`Açaí ${sd.label}`+(nomes.length?' + '+nomes.join(' + '):''),preco:bdUnit(),qtd:bd.qtd,obs:bd.obs.trim(),custo,composicao});
     bd=null;afterCart();closeSheet();toast('Adicionado à sacola');
   }
 });
